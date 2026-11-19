@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Connexion - Gestion des Positions Administratives</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .bleu-france { background-color: #000091; }
+        .text-bleu-france { color: #000091; }
+        .border-bleu-france { border-color: #000091; }
+        .rouge-marianne { background-color: #E1000F; }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans text-gray-900 min-h-screen flex flex-col">
+
+    <!-- Bandeau tricolore supérieur -->
+    <div class="h-1.5 w-full flex">
+        <div class="w-1/3 bleu-france"></div>
+        <div class="w-1/3 bg-white"></div>
+        <div class="w-1/3 rouge-marianne"></div>
+    </div>
+
+    <!-- En-tête officiel -->
+    <header class="bg-white border-b border-gray-200 px-8 py-4 flex flex-wrap justify-between items-center gap-4 shadow-sm">
+        <div class="flex items-center space-x-6">
+            <!-- Bloc marque État -->
+            <div class="border-r border-gray-300 pr-6">
+                <div class="flex space-x-1 mb-1">
+                    <span class="w-3 h-2 bleu-france inline-block"></span>
+                    <span class="w-3 h-2 bg-white border border-gray-300 inline-block"></span>
+                    <span class="w-3 h-2 rouge-marianne inline-block"></span>
+                </div>
+                <p class="font-bold text-xs uppercase leading-tight tracking-wider">République<br>Française</p>
+                <p class="text-[10px] italic text-gray-600 mt-0.5">Liberté<br>Égalité<br>Fraternité</p>
+            </div>
+            <div>
+                <p class="text-xs font-semibold uppercase text-gray-500">Ministère des Armées - École du Génie</p>
+                <h1 class="text-xl font-bold text-bleu-france">Gestion des Positions Administratives du Personnel</h1>
+            </div>
+        </div>
+        <div class="text-right text-sm">
+            <span id="badge-session" class="inline-block bg-blue-100 text-bleu-france font-semibold px-3 py-1 rounded-full text-xs">
+                Session Windows : détection...
+            </span>
+            <p id="badge-profil" class="text-xs text-gray-500 mt-1">Profil : vérification en cours</p>
+        </div>
+    </header>
+
+    <!-- Bandeau titre de page -->
+    <div class="bleu-france text-white px-8 py-4">
+        <p class="text-xs text-blue-200 mb-1">Accueil &gt; Authentification Session Windows</p>
+        <h2 class="text-2xl font-bold">Identification Automatique par Session Poste</h2>
+    </div>
+
+    <!-- Contenu principal -->
+    <main class="flex-1 p-6 max-w-5xl w-full mx-auto space-y-6">
+
+        <!-- Carte d'état de connexion -->
+        <section id="card-statut" class="bg-white p-6 rounded shadow-sm border-t-4 border-bleu-france">
+            <div class="flex items-center justify-between gap-4">
+                <div>
+                    <h3 id="titre-statut" class="font-bold text-lg text-bleu-france">Vérification de la session Windows...</h3>
+                    <p id="message-statut" class="text-sm text-gray-600 mt-1">
+                        Interrogation du service local afin d'identifier votre compte agent.
+                    </p>
+                </div>
+                <button
+                    id="btn-recharger"
+                    type="button"
+                    class="border border-bleu-france text-bleu-france hover:bg-blue-50 text-xs px-4 py-2 rounded font-semibold shrink-0"
+                >
+                    Actualiser la session
+                </button>
+            </div>
+        </section>
+
+        <!-- Grille profil détecté & simulation dev -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+            <!-- Profil utilisateur chargé depuis SQLite -->
+            <section id="card-profil" class="bg-white p-6 rounded shadow-sm border-t-4 border-bleu-france hidden">
+                <h3 class="font-bold text-lg text-bleu-france mb-4">Profil Agent Détecté</h3>
+                <dl class="grid grid-cols-2 gap-y-3 gap-x-4 text-sm">
+                    <div>
+                        <dt class="text-xs text-gray-500">Nom / Prénom</dt>
+                        <dd id="profil-identite" class="font-semibold text-gray-900">-</dd>
+                    </div>
+                    <div>
+                        <dt class="text-xs text-gray-500">Login Windows</dt>
+                        <dd id="profil-login" class="font-mono text-gray-900">-</dd>
+                    </div>
+                    <div>
+                        <dt class="text-xs text-gray-500">Matricule</dt>
+                        <dd id="profil-matricule" class="font-mono text-gray-900">-</dd>
+                    </div>
+                    <div>
+                        <dt class="text-xs text-gray-500">Rôle applicatif</dt>
+                        <dd id="profil-role" class="font-semibold text-bleu-france">-</dd>
+                    </div>
+                    <div>
+                        <dt class="text-xs text-gray-500">Service / Section</dt>
+                        <dd id="profil-service" class="text-gray-900">-</dd>
+                    </div>
+                    <div>
+                        <dt class="text-xs text-gray-500">Mode d'auth</dt>
+                        <dd id="profil-mode" class="text-gray-700">-</dd>
+                    </div>
+                </dl>
+
+                <div class="mt-6 pt-4 border-t border-gray-200 flex flex-wrap items-center justify-between gap-3">
+                    <span id="route-cible" class="text-xs text-gray-500 font-mono">Espace cible : -</span>
+                    <button
+                        id="btn-continuer"
+                        type="button"
+                        class="bleu-france hover:opacity-95 text-white text-sm px-5 py-2 rounded font-semibold"
+                    >
+                        Accéder à mon espace
+                    </button>
+                </div>
+            </section>
+
+            <!-- Barre de test rapide des comptes (mode dev / override) -->
+            <section class="bg-white p-6 rounded shadow-sm border-t-4 border-bleu-france">
+                <h3 class="font-bold text-lg text-bleu-france mb-2">Test Rapide de Session (Mode Dev)</h3>
+                <p class="text-xs text-gray-600 mb-4">
+                    Utilise le paramètre <code class="bg-gray-100 px-1 py-0.5 rounded">?as_login=...</code> quand
+                    <code class="bg-gray-100 px-1 py-0.5 rounded">ALLOW_LOGIN_OVERRIDE=true</code> est activé côté serveur.
+                </p>
+                <div class="flex flex-wrap gap-2 mb-4">
+                    <button type="button" data-login="admin_tartenson" class="btn-simu bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs px-3 py-1.5 rounded font-mono">
+                        admin_tartenson
+                    </button>
+                    <button type="button" data-login="j.dupont" class="btn-simu bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs px-3 py-1.5 rounded font-mono">
+                        j.dupont
+                    </button>
+                    <button type="button" data-login="p.martin" class="btn-simu bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs px-3 py-1.5 rounded font-mono">
+                        p.martin
+                    </button>
+                    <button type="button" data-login="s.bernard" class="btn-simu bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs px-3 py-1.5 rounded font-mono">
+                        s.bernard
+                    </button>
+                </div>
+                <div class="flex gap-2">
+                    <input
+                        id="input-login-simu"
+                        type="text"
+                        placeholder="Ex: inconnu.test ou j.dupont"
+                        class="flex-1 border border-gray-300 rounded px-3 py-1.5 text-xs font-mono"
+                    >
+                    <button
+                        id="btn-tester-login"
+                        type="button"
+                        class="border border-bleu-france text-bleu-france hover:bg-blue-50 text-xs px-4 py-1.5 rounded font-semibold"
+                    >
+                        Tester
+                    </button>
+                </div>
+            </section>
+
+        </div>
+    </main>
+
+    <script>
+        // Mémorise la route cible retournée par l'API pour l'utilisateur courant
+        let routeCibleCourante = null;
+
+        // Met à jour l'affichage visuel lorsqu'un utilisateur est authentifié
+        function afficherProfilAuthentifie(data) {
+            const user = data.user;
+            routeCibleCourante = data.default_route;
+
+            // Met à jour le bandeau supérieur
+            document.getElementById("badge-session").textContent = `Session Windows : ${user.login_windows.toUpperCase()}`;
+            document.getElementById("badge-profil").textContent = `Profil : ${user.role.libelle}`;
+
+            // Met à jour la carte de statut
+            document.getElementById("titre-statut").textContent = `Connexion établie — ${user.prenom} ${user.nom}`;
+            document.getElementById("message-statut").textContent =
+                `Votre session Windows a été reconnue dans la base de données (${user.role.libelle}).`;
+
+            // Remplit les détails du profil
+            document.getElementById("profil-identite").textContent = `${user.nom} ${user.prenom}`;
+            document.getElementById("profil-login").textContent = user.login_windows;
+            document.getElementById("profil-matricule").textContent = user.matricule || "Non renseigné";
+            document.getElementById("profil-role").textContent = `${user.role.libelle} (${user.role.code_role})`;
+            document.getElementById("profil-service").textContent = user.service.nom_service || "Non rattaché";
+            document.getElementById("profil-mode").textContent = data.auth_mode;
+            document.getElementById("route-cible").textContent = `Espace cible : ${data.default_route}`;
+
+            // Affiche la carte profil
+            document.getElementById("card-profil").classList.remove("hidden");
+        }
+
+        // Met à jour l'affichage visuel en cas d'erreur d'authentification (401 / 403 / réseau)
+        function afficherErreurSession(status, detail) {
+            routeCibleCourante = null;
+            document.getElementById("card-profil").classList.add("hidden");
+
+            const loginDetecte = typeof detail === "object" && detail?.login_windows
+                ? detail.login_windows.toUpperCase()
+                : "INCONNUE";
+            const message = typeof detail === "object" && detail?.message
+                ? detail.message
+                : (typeof detail === "string" ? detail : "Impossible de vérifier la session.");
+
+            // Met à jour le bandeau supérieur avec un marqueur d'alerte
+            document.getElementById("badge-session").textContent = `Session Windows : ${loginDetecte}`;
+            document.getElementById("badge-profil").textContent = `Accès refusé (${status || "Erreur"})`;
+
+            // Met à jour la carte de statut
+            document.getElementById("titre-statut").textContent = "Authentification impossible";
+            document.getElementById("message-statut").textContent = message;
+        }
+
+        // Appelle l'endpoint backend /api/auth/session avec un login optionnel
+        async function chargerSession(overrideLogin = null) {
+            const url = overrideLogin
+                ? `/api/auth/session?as_login=${encodeURIComponent(overrideLogin)}`
+                : "/api/auth/session";
+
+            try {
+                const response = await fetch(url);
+                const payload = await response.json();
+
+                if (!response.ok) {
+                    afficherErreurSession(response.status, payload.detail);
+                    return;
+                }
+
+                afficherProfilAuthentifie(payload);
+            } catch (err) {
+                afficherErreurSession(0, "Erreur de communication avec le serveur local (FastAPI).");
+            }
+        }
+
+        // Branche les boutons d'action de la page
+        document.getElementById("btn-recharger").addEventListener("click", () => {
+            const val = document.getElementById("input-login-simu").value.trim();
+            chargerSession(val || null);
+        });
+
+        document.getElementById("btn-tester-login").addEventListener("click", () => {
+            const val = document.getElementById("input-login-simu").value.trim();
+            chargerSession(val || null);
+        });
+
+        document.querySelectorAll(".btn-simu").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const login = btn.dataset.login;
+                document.getElementById("input-login-simu").value = login;
+                chargerSession(login);
+            });
+        });
+
+        document.getElementById("btn-continuer").addEventListener("click", () => {
+            if (routeCibleCourante) {
+                window.location.href = routeCibleCourante;
+            }
+        });
+
+        // Lance la détection automatique dès le chargement de la page
+        document.addEventListener("DOMContentLoaded", () => {
+            chargerSession();
+        });
+    </script>
+</body>
+</html>

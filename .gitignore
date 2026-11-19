@@ -1,0 +1,27 @@
+# Environnement virtuel & caches Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Base SQLite locale & fichiers temporaires
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# PyCharm & OS
+.idea/
+.DS_Store
+Thumbs.db
+
+# Packaging / build (à venir)
+build/
+dist/
+*.spec
