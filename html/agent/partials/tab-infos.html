@@ -1,0 +1,112 @@
+<section id="tab-infos" class="tab-panel space-y-6">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <h2 class="text-lg font-bold">Mes Informations personnels</h2>
+      <p class="text-xs text-marianne-muted">Tableau de bord personnalisable : affichage, emplacement et ordre des tiles</p>
+    </div>
+    <button
+      type="button"
+      data-goto-tab="parametres"
+      class="text-xs font-medium px-3 py-1.5 rounded border border-marianne-blue text-marianne-blue hover:bg-blue-50"
+    >
+      Configurer les tiles
+    </button>
+  </div>
+
+  <!-- Conteneurs dynamiques où les tiles sont placées -->
+  <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+    <div id="tiles-zone-main" class="xl:col-span-8 space-y-4"></div>
+    <div id="tiles-zone-aside" class="xl:col-span-4 space-y-4"></div>
+  </div>
+
+  <!-- Définitions sources des tiles complètes (déplacées dans main/aside au rendu) -->
+  <div id="tiles-source-pool" class="hidden">
+    <!-- Tile 1 : Soldes -->
+    <div data-tile="soldes" class="dashboard-tile bg-white border border-marianne-border rounded p-4 space-y-3">
+      <div class="flex items-center justify-between border-b border-marianne-border pb-2">
+        <span class="text-xs font-bold uppercase tracking-wide text-marianne-muted">Mes Soldes</span>
+        <span class="text-[11px] px-2 py-0.5 rounded bg-blue-50 text-marianne-blue font-medium">Tile</span>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="bg-marianne-bg rounded p-3">
+          <div class="text-[11px] text-marianne-muted">Congés</div>
+          <div id="tile-solde-conges" class="text-xl font-bold text-marianne-blue">-- j</div>
+        </div>
+        <div class="bg-marianne-bg rounded p-3">
+          <div class="text-[11px] text-marianne-muted">RTT</div>
+          <div id="tile-solde-rtt" class="text-xl font-bold text-marianne-blue">-- j</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tile 2 : Affectation & Fiche -->
+    <div data-tile="affectation" class="dashboard-tile bg-white border border-marianne-border rounded p-4 space-y-3">
+      <div class="flex items-center justify-between border-b border-marianne-border pb-2">
+        <span class="text-xs font-bold uppercase tracking-wide text-marianne-muted">Affectation & Identité</span>
+        <span class="text-[11px] px-2 py-0.5 rounded bg-blue-50 text-marianne-blue font-medium">Tile</span>
+      </div>
+      <dl class="space-y-2 text-xs">
+        <div>
+          <dt class="text-marianne-muted">Agent</dt>
+          <dd id="info-nom-complet" class="text-sm font-semibold">--</dd>
+        </div>
+        <div>
+          <dt class="text-marianne-muted">Service / Section</dt>
+          <dd id="tile-service" class="font-medium">--</dd>
+        </div>
+        <div>
+          <dt class="text-marianne-muted">Rôle</dt>
+          <dd id="tile-role" class="font-medium">--</dd>
+        </div>
+        <div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+          <div>
+            <dt class="text-marianne-muted">Matricule</dt>
+            <dd id="info-matricule" class="font-mono">--</dd>
+          </div>
+          <div>
+            <dt class="text-marianne-muted">Session</dt>
+            <dd id="info-login" class="font-mono">--</dd>
+          </div>
+        </div>
+        <div>
+          <dt class="text-marianne-muted">Courriel</dt>
+          <dd id="info-email" class="font-medium break-all">--</dd>
+        </div>
+      </dl>
+    </div>
+
+    <!-- Tile 3 : Planning complet avec calendrier -->
+    <div data-tile="planning" class="dashboard-tile bg-white border border-marianne-border rounded p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-marianne-border pb-2">
+        <span class="text-xs font-bold uppercase tracking-wide text-marianne-muted">Planning du Mois</span>
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-month-step="-1" class="px-2 py-0.5 text-xs border border-marianne-border rounded hover:bg-slate-100">←</button>
+          <span class="tile-month-label text-xs font-semibold px-1.5">--</span>
+          <button type="button" data-month-step="1" class="px-2 py-0.5 text-xs border border-marianne-border rounded hover:bg-slate-100">→</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-marianne-muted">
+        <div>Lun</div><div>Mar</div><div>Mer</div><div>Jeu</div><div>Ven</div><div>Sam</div><div>Dim</div>
+      </div>
+      <div class="tile-calendar-grid grid grid-cols-7 gap-1 text-[11px]"></div>
+      <div class="tile-planning-legend flex flex-wrap gap-2.5 pt-2 border-t border-slate-100 text-[11px]"></div>
+    </div>
+
+    <!-- Tile 4 : Résumé & dernières demandes -->
+    <div data-tile="demandes" class="dashboard-tile bg-white border border-marianne-border rounded p-4 space-y-3">
+      <div class="flex items-center justify-between border-b border-marianne-border pb-2">
+        <span class="text-xs font-bold uppercase tracking-wide text-marianne-muted">Mes Demandes & Positions</span>
+        <span id="tile-demandes-count" class="text-xs font-bold px-2 py-0.5 rounded bg-slate-100">0</span>
+      </div>
+      <div id="tile-demandes-list" class="space-y-2 text-xs"></div>
+      <button
+        type="button"
+        data-goto-tab="demandes"
+        class="w-full py-1.5 px-3 rounded border border-marianne-blue text-marianne-blue text-xs font-medium hover:bg-blue-50"
+      >
+        Gérer / Nouvelle demande
+      </button>
+    </div>
+  </div>
+</section>
