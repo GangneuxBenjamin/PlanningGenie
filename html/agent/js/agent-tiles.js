@@ -1,8 +1,8 @@
 export const TILE_CATALOG = [
   { key: "planning", label: "Tile Planning (Calendrier complet)", defaultZone: "main", defaultOrder: 0 },
-  { key: "demandes", label: "Tile Mes Demandes & Positions", defaultZone: "main", defaultOrder: 1 },
-  { key: "soldes", label: "Tile Soldes (Congés & RTT)", defaultZone: "aside", defaultOrder: 0 },
-  { key: "affectation", label: "Tile Affectation & Identité", defaultZone: "aside", defaultOrder: 1 }
+  { key: "demandes", label: "Tile Mes Demandes d'Absence", defaultZone: "main", defaultOrder: 1 },
+  { key: "situation", label: "Tile Ma Situation Administrative", defaultZone: "main", defaultOrder: 2 },
+  { key: "affectation", label: "Tile Affectation & Identité", defaultZone: "aside", defaultOrder: 0 }
 ];
 
 export class TileManager {

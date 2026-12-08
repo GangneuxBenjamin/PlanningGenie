@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 
 # Définit les chemins vers ton BDD.sql existant et le fichier SQLite cible
@@ -67,7 +68,7 @@ def build_and_seed_db() -> None:
             conn.execute("SELECT nom_service, id_service FROM services;").fetchall()
         )
 
-        # Insère les agents de test
+        # Insère les agents de test (sans solde_conges / solde_rtt)
         agents_data = [
             (
                 "MAT001",
@@ -78,8 +79,6 @@ def build_and_seed_db() -> None:
                 role_ids["ADMIN"],
                 service_ids["Section Numérique et Innovation"],
                 None,
-                30.0,
-                15.0,
                 1,
             ),
             (
@@ -91,8 +90,6 @@ def build_and_seed_db() -> None:
                 role_ids["MANAGER"],
                 service_ids["Section Numérique et Innovation"],
                 None,
-                30.0,
-                15.0,
                 1,
             ),
             (
@@ -104,8 +101,6 @@ def build_and_seed_db() -> None:
                 role_ids["AGENT"],
                 service_ids["Section Numérique et Innovation"],
                 None,
-                25.0,
-                12.0,
                 1,
             ),
             (
@@ -117,8 +112,6 @@ def build_and_seed_db() -> None:
                 role_ids["SECRETARIAT"],
                 service_ids["Secrétariat Général"],
                 None,
-                28.0,
-                14.0,
                 1,
             ),
         ]
@@ -126,10 +119,9 @@ def build_and_seed_db() -> None:
             """
             INSERT OR IGNORE INTO agents (
                 matricule, login_windows, nom, prenom, email,
-                id_role, id_service, id_responsable_n1,
-                solde_conges, solde_rtt, actif
+                id_role, id_service, id_responsable_n1, actif
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             agents_data,
         )
@@ -175,10 +167,9 @@ def build_and_seed_db() -> None:
         else:
             workflow_id = existing_wf[0]
 
-        # Insère les types de positions
+        # Insère les types de positions / missions (sans CONGE)
         types_pos_data = [
             ("PRESENT", "Présent au poste", "PRESENCE", "#15803d", 1, 0, workflow_id, 1),
-            ("CONGE", "Permission (Congé)", "ABSENCE_PROGRAMMEE", "#000091", 0, 0, None, 1),
             ("MISSION", "Mission extérieure", "ACTIVITE_EXT", "#0369a1", 0, 0, None, 1),
             ("STAGE", "Stage", "ACTIVITE_EXT", "#7e22ce", 0, 0, None, 1),
             ("ABS_EXCEP", "Absence exceptionnelle", "ABSENCE_EXCEPTIONNELLE", "#e1000f", 0, 1, workflow_id, 1),
@@ -206,6 +197,145 @@ def build_and_seed_db() -> None:
             """,
             params_data,
         )
+
+        # Insère des positions et missions de test pour tous les agents (uniquement si la table est vide)
+        existing_positions_count = conn.execute(
+            "SELECT COUNT(*) FROM positions_administratives;"
+        ).fetchone()[0]
+
+        if existing_positions_count == 0:
+            type_ids = dict(
+                conn.execute("SELECT code_type, id_type_position FROM types_positions;").fetchall()
+            )
+            today = date.today()
+            month_start = today.replace(day=1)
+
+            positions_data = [
+                # Jean Dupont (j.dupont)
+                (
+                    agent_ids["j.dupont"],
+                    type_ids["PRESENT"],
+                    month_start.isoformat(),
+                    "MATIN",
+                    (month_start + timedelta(days=5)).isoformat(),
+                    "APRES_MIDI",
+                    "Présence normale au service",
+                    "VALIDE",
+                    1,
+                    agent_ids["j.dupont"],
+                ),
+                (
+                    agent_ids["j.dupont"],
+                    type_ids["MISSION"],
+                    (today + timedelta(days=1)).isoformat(),
+                    "MATIN",
+                    (today + timedelta(days=2)).isoformat(),
+                    "APRES_MIDI",
+                    "Mission reconnaissance terrain",
+                    "VALIDE",
+                    1,
+                    agent_ids["p.martin"],
+                ),
+                (
+                    agent_ids["j.dupont"],
+                    type_ids["ABS_EXCEP"],
+                    (today + timedelta(days=4)).isoformat(),
+                    "MATIN",
+                    (today + timedelta(days=4)).isoformat(),
+                    "APRES_MIDI",
+                    "Convocation administrative (1h30)",
+                    "VALIDE",
+                    2,
+                    agent_ids["j.dupont"],
+                ),
+                # Paul Martin (p.martin)
+                (
+                    agent_ids["p.martin"],
+                    type_ids["PRESENT"],
+                    month_start.isoformat(),
+                    "MATIN",
+                    (month_start + timedelta(days=6)).isoformat(),
+                    "APRES_MIDI",
+                    "Encadrement Section Numérique et Innovation",
+                    "VALIDE",
+                    1,
+                    agent_ids["p.martin"],
+                ),
+                (
+                    agent_ids["p.martin"],
+                    type_ids["MISSION"],
+                    (today + timedelta(days=2)).isoformat(),
+                    "MATIN",
+                    (today + timedelta(days=3)).isoformat(),
+                    "APRES_MIDI",
+                    "Réunion de coordination technique",
+                    "VALIDE",
+                    1,
+                    agent_ids["admin_tartenson"],
+                ),
+                # Julien Tartenson (admin_tartenson)
+                (
+                    agent_ids["admin_tartenson"],
+                    type_ids["PRESENT"],
+                    month_start.isoformat(),
+                    "MATIN",
+                    (month_start + timedelta(days=7)).isoformat(),
+                    "APRES_MIDI",
+                    "Administration système et suivi",
+                    "VALIDE",
+                    1,
+                    agent_ids["admin_tartenson"],
+                ),
+                (
+                    agent_ids["admin_tartenson"],
+                    type_ids["STAGE"],
+                    (today + timedelta(days=5)).isoformat(),
+                    "MATIN",
+                    (today + timedelta(days=6)).isoformat(),
+                    "APRES_MIDI",
+                    "Session perfectionnement technique",
+                    "VALIDE",
+                    1,
+                    agent_ids["admin_tartenson"],
+                ),
+                # Sophie Bernard (s.bernard)
+                (
+                    agent_ids["s.bernard"],
+                    type_ids["PRESENT"],
+                    month_start.isoformat(),
+                    "MATIN",
+                    (month_start + timedelta(days=8)).isoformat(),
+                    "APRES_MIDI",
+                    "Accueil et gestion Secrétariat Général",
+                    "VALIDE",
+                    1,
+                    agent_ids["s.bernard"],
+                ),
+                (
+                    agent_ids["s.bernard"],
+                    type_ids["MISSION"],
+                    (today + timedelta(days=3)).isoformat(),
+                    "MATIN",
+                    (today + timedelta(days=3)).isoformat(),
+                    "APRES_MIDI",
+                    "Déplacement liaison administrative",
+                    "VALIDE",
+                    1,
+                    agent_ids["s.bernard"],
+                ),
+            ]
+
+            conn.executemany(
+                """
+                INSERT INTO positions_administratives (
+                    id_agent, id_type_position, date_debut, demi_journee_debut,
+                    date_fin, demi_journee_fin, motif, statut_global,
+                    etape_courante, saisi_par
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                positions_data,
+            )
 
         conn.commit()
 

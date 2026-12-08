@@ -54,9 +54,6 @@
         <span id="agent-identity" class="font-medium bg-slate-100 border border-marianne-border px-3 py-1.5 rounded">
           Chargement...
         </span>
-        <a href="/" onclick="sessionStorage.removeItem('planning_genie_session')" class="px-3 py-1.5 rounded border border-marianne-border hover:bg-slate-100">
-          Déconnexion
-        </a>
       </div>
     </div>
     <div class="h-1 w-full bg-marianne-blue"></div>
@@ -64,8 +61,14 @@
 
   <div class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
     <aside class="md:col-span-3 bg-white border border-marianne-border rounded p-2 space-y-1">
+      <button type="button" data-tab="tableau-de-bord" class="tab-btn w-full text-left px-3.5 py-2.5 rounded text-sm font-medium transition">
+        Tableau de bord
+      </button>
       <button type="button" data-tab="infos" class="tab-btn w-full text-left px-3.5 py-2.5 rounded text-sm font-medium transition">
-        Mes Informations personnels
+        Informations personnelles
+      </button>
+      <button type="button" data-tab="situation" class="tab-btn w-full text-left px-3.5 py-2.5 rounded text-sm font-medium transition">
+        Ma Situation Administrative
       </button>
       <button type="button" data-tab="planning" class="tab-btn w-full text-left px-3.5 py-2.5 rounded text-sm font-medium transition">
         Mon Planning
@@ -81,6 +84,5 @@
     <main id="agent-tabs-container" class="md:col-span-9 space-y-6"></main>
   </div>
 
-  <script type="module" src="/html/agent/js/agent-app.js"></script>
-</body>
+<script type="module" src="/html/agent/js/agent-app.js?v=7"></script></body>
 </html>
