@@ -1,6 +1,7 @@
 import os
 import sqlite3
 from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
@@ -31,6 +32,11 @@ session_resolver = WindowsSessionResolver()
 
 MAX_HEURES_ABS_EXCEPTIONNELLE_PAR_JOUR = 2.0
 
+DB_PATH = Path(os.environ.get("APP_DB_PATH", PROJECT_ROOT / "SQL" / "fichier.sqlite"))
+
+db_manager = DatabaseConnectionManager(DB_PATH)
+session_resolver = WindowsSessionResolver()
+
 app = FastAPI(title="Gestion des Positions Administratives - API")
 app.add_middleware(
     CORSMiddleware,
@@ -46,6 +52,7 @@ app.mount("/html", StaticFiles(directory=HTML_DIR), name="html")
 
 class PositionCreateRequest(BaseModel):
     code_type: str = Field(default="ABS_EXCEPTIONNELLE", min_length=1)
+    code_type: str = Field(..., min_length=1)
     date_debut: date
     date_fin: date
     demi_journee_debut: str = Field(default="MATIN")
@@ -147,6 +154,9 @@ def _verifier_plafond_absence_exceptionnelle(
         current_day += timedelta(days=1)
 
 
+    motif: Optional[str] = Field(default=None, max_length=500)
+
+
 def get_current_agent(as_login: Optional[str] = Query(default=None)) -> dict:
     session_info = session_resolver.resolve(override_login=as_login)
     login = session_info["login_windows"]
@@ -225,6 +235,9 @@ def get_session_and_profile(agent: dict = Depends(get_current_agent)):
             "responsable_n1": {
                 "id_agent": agent["id_responsable_n1"],
                 "nom_complet": n1_full_name,
+            "soldes": {
+                "conges": agent["solde_conges"],
+                "rtt": agent["solde_rtt"],
             },
             "role": {
                 "id_role": agent["id_role"],
@@ -334,6 +347,13 @@ def get_agent_dashboard(
                           'VALIDE', 'VALIDEE', 'VALIDÉ', 'VALIDÉE'
                       )
                   )
+                SELECT p.id_position, p.id_agent, p.id_type_position,
+                       tp.code_type, tp.libelle AS type_libelle, tp.categorie, tp.couleur_hex,
+                       p.date_debut, p.demi_journee_debut, p.date_fin, p.demi_journee_fin,
+                       p.motif, p.statut_global, p.etape_courante, p.date_saisie
+                FROM positions_administratives p
+                JOIN types_positions tp ON p.id_type_position = tp.id_type_position
+                WHERE p.id_agent = ?
                 ORDER BY p.date_debut DESC, p.id_position DESC;
                 """,
                 (agent["id_agent"],),
@@ -378,6 +398,14 @@ def get_agent_dashboard(
                           'VALIDE', 'VALIDEE', 'VALIDÉ', 'VALIDÉE'
                       )
                   )
+                SELECT p.id_position, tp.code_type, tp.libelle, tp.categorie, tp.couleur_hex,
+                       p.date_debut, p.date_fin, p.statut_global
+                FROM positions_administratives p
+                JOIN types_positions tp ON p.id_type_position = tp.id_type_position
+                WHERE p.id_agent = ?
+                  AND p.statut_global NOT IN ('REFUSE', 'ANNULE')
+                  AND p.date_debut < ?
+                  AND p.date_fin >= ?
                 ORDER BY p.date_debut;
                 """,
                 (agent["id_agent"], month_end, month_start),
@@ -428,6 +456,11 @@ def get_agent_dashboard(
         "types_positions": types_positions,
         "positions": positions,
         "absence_requests": absence_requests,
+    return {
+        "month": f"{year:04d}-{m:02d}",
+        "user": agent,
+        "types_positions": types_positions,
+        "positions": positions,
         "planning": planning_rows,
     }
 
@@ -448,6 +481,8 @@ def create_position(
                 duree_heures=payload.duree_heures,
             )
             service = PositionService(conn)
+        service = PositionService(conn)
+        try:
             return service.create_position(
                 agent=agent,
                 code_type=payload.code_type,
@@ -498,3 +533,4 @@ def update_position_colors(
         ]
 
     return {"updated": True, "types_positions": updated_types}
+            raise HTTPException(status_code=404, detail=str(exc))
