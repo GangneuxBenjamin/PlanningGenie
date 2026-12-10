@@ -8,6 +8,27 @@ class AgentRepository:
         self.conn = conn
 
     def find_active_by_login(self, login_windows: str) -> Optional[dict]:
+        self.conn.row_factory = sqlite3.Row
+        row = self.conn.execute(
+            """
+            SELECT a.*,
+                   s.nom_service,
+                   s.code_section,
+                   r.id_role,
+                   r.code_role,
+                   r.libelle AS libelle_role,
+                   r.peut_valider,
+                   r.vue_globale,
+                   r.acces_admin,
+                   n1.nom    AS n1_nom,
+                   n1.prenom AS n1_prenom
+            FROM agents a
+                     LEFT JOIN services s ON a.id_service = s.id_service
+                     LEFT JOIN roles r ON a.id_role = r.id_role
+                     LEFT JOIN agents n1 ON a.id_responsable_n1 = n1.id_agent
+            WHERE LOWER(a.login_windows) = LOWER(?)
+              AND COALESCE(a.actif, 1) = 1
+            LIMIT 1;
         row = self.conn.execute(
             """
             SELECT

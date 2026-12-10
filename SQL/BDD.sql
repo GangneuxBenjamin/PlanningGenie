@@ -18,19 +18,17 @@ CREATE TABLE services (
     FOREIGN KEY (id_service_parent) REFERENCES services(id_service) ON DELETE SET NULL
 );
 
--- 2. GESTION DES AGENTS & HIÉRARCHIE (Auto-référence pour N+1 -> N+2)
+-- 2. GESTION DES AGENTS & HIÉRARCHIE (Import manuel annuel des effectifs, sans SI)
 CREATE TABLE agents (
     id_agent INTEGER PRIMARY KEY AUTOINCREMENT,
     matricule TEXT UNIQUE,
-    login_windows TEXT NOT NULL UNIQUE, -- Authentification automatique SSO Windows
+    login_windows TEXT NOT NULL UNIQUE, -- Identification session Windows
     nom TEXT NOT NULL,
     prenom TEXT NOT NULL,
-    email TEXT, -- Pour les notifications Outlook
+    email TEXT, -- Notifications Outlook
     id_role INTEGER NOT NULL,
     id_service INTEGER,
     id_responsable_n1 INTEGER, -- Pointe vers le N+1 (le N+2 est le N+1 du N+1)
-    solde_conges REAL DEFAULT 30.0,
-    solde_rtt REAL DEFAULT 15.0,
     actif BOOLEAN DEFAULT 1,
     date_import DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (id_role) REFERENCES roles(id_role),
@@ -41,8 +39,8 @@ CREATE TABLE agents (
 -- 3. GESTION DES SUPPLÉANCES (Délégation de droits en cas d'absence du N+1)
 CREATE TABLE suppleances (
     id_suppleance INTEGER PRIMARY KEY AUTOINCREMENT,
-    id_titulaire INTEGER NOT NULL, -- Le manager qui s'absente
-    id_suppleant INTEGER NOT NULL, -- L'agent qui récupère les droits
+    id_titulaire INTEGER NOT NULL, -- Responsable qui s'absente
+    id_suppleant INTEGER NOT NULL, -- Personne qui récupère les droits
     date_debut DATE NOT NULL,
     date_fin DATE NOT NULL,
     deleguer_validation BOOLEAN DEFAULT 1,
@@ -72,12 +70,12 @@ CREATE TABLE workflow_etapes (
     UNIQUE (id_workflow, ordre_etape)
 );
 
--- 5. TYPES DE POSITIONS & RÈGLES DE RESTAURATION COLLECTIVE
+-- 5. TYPES DE POSITIONS / MISSIONS & RÈGLES DE RESTAURATION COLLECTIVE
 CREATE TABLE types_positions (
     id_type_position INTEGER PRIMARY KEY AUTOINCREMENT,
-    code_type TEXT NOT NULL UNIQUE, -- 'CONGE', 'MISSION', 'STAGE', 'ABS_EXCEP', 'PRESENT'
+    code_type TEXT NOT NULL UNIQUE, -- 'MISSION', 'STAGE', 'ABS_EXCEP', 'PRESENT'
     libelle TEXT NOT NULL,
-    categorie TEXT NOT NULL, -- 'PRESENCE', 'ABSENCE_PROGRAMMEE', 'ABSENCE_EXCEPTIONNELLE', 'ACTIVITE_EXT'
+    categorie TEXT NOT NULL, -- 'PRESENCE', 'ABSENCE_EXCEPTIONNELLE', 'ACTIVITE_EXT', 'AUTRE'
     couleur_hex TEXT DEFAULT '#000091', -- Code couleur pour l'affichage du planning
     compte_rationnaire BOOLEAN NOT NULL DEFAULT 0, -- 1 = compte pour le repas du midi, 0 = exclu
     necessite_validation BOOLEAN NOT NULL DEFAULT 0, -- 1 = déclenche le workflow
@@ -86,7 +84,7 @@ CREATE TABLE types_positions (
     FOREIGN KEY (id_workflow_defaut) REFERENCES workflows(id_workflow) ON DELETE SET NULL
 );
 
--- 6. POSITIONS ADMINISTRATIVES & DEMANDES D'ABSENCE
+-- 6. POSITIONS ADMINISTRATIVES, MISSIONS & DEMANDES
 CREATE TABLE positions_administratives (
     id_position INTEGER PRIMARY KEY AUTOINCREMENT,
     id_agent INTEGER NOT NULL,
@@ -96,9 +94,9 @@ CREATE TABLE positions_administratives (
     date_fin DATE NOT NULL,
     demi_journee_fin TEXT DEFAULT 'APRES_MIDI',
     motif TEXT,
-    statut_global TEXT NOT NULL DEFAULT 'VALIDE', -- 'EN_ATTENTE', 'VALIDE', 'REFUSE', 'ANNULE'
+    statut_global TEXT NOT NULL DEFAULT 'VALIDE', -- 'EN_ATTENTE', 'VALIDE', 'REFUSE', 'ANNULE', 'A_REVOIR'
     etape_courante INTEGER DEFAULT 1, -- Niveau actuel dans le workflow si EN_ATTENTE
-    saisi_par INTEGER NOT NULL, -- Permet de savoir si un N+1 ou Admin a modifié le planning du N-1
+    saisi_par INTEGER NOT NULL, -- Permet de savoir si un N+1 ou Admin a modifié le planning
     date_saisie DATETIME DEFAULT CURRENT_TIMESTAMP,
     date_derniere_modif DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (id_agent) REFERENCES agents(id_agent) ON DELETE CASCADE,
@@ -113,8 +111,8 @@ CREATE TABLE validations_suivi (
     id_position INTEGER NOT NULL,
     ordre_etape INTEGER NOT NULL, -- 1 pour N+1, 2 pour N+2
     id_valideur_attendu INTEGER NOT NULL,
-    id_valideur_effectif INTEGER, -- Renseigné quand validé (peut être un suppléant)
-    statut_etape TEXT NOT NULL DEFAULT 'EN_ATTENTE', -- 'EN_ATTENTE', 'VALIDE', 'REFUSE'
+    id_valideur_effectif INTEGER, -- Renseigné quand traité (peut être un suppléant)
+    statut_etape TEXT NOT NULL DEFAULT 'EN_ATTENTE', -- 'EN_ATTENTE', 'VALIDE', 'REFUSE', 'A_REVOIR'
     commentaire TEXT,
     date_decision DATETIME,
     notif_outlook_envoyee BOOLEAN DEFAULT 0,
@@ -123,13 +121,13 @@ CREATE TABLE validations_suivi (
     FOREIGN KEY (id_valideur_effectif) REFERENCES agents(id_agent)
 );
 
--- 8. DÉTECTION AUTOMATIQUE D'ANOMALIES
+-- 8. DÉTECTION AUTOMATIQUE D'ANOMALIES (Saisies, plannings & imports Excel)
 CREATE TABLE anomalies (
     id_anomalie INTEGER PRIMARY KEY AUTOINCREMENT,
     id_agent INTEGER NOT NULL,
     id_position_1 INTEGER,
     id_position_2 INTEGER,
-    type_anomalie TEXT NOT NULL, -- 'CHEVAUCHEMENT', 'SOLDE_INSUFFISANT', 'QUOTA_SERVICE_DEPASSE'
+    type_anomalie TEXT NOT NULL, -- 'CHEVAUCHEMENT', 'PLAFOND_DEPASSE', 'QUOTA_SERVICE_DEPASSE', 'ANOMALIE_IMPORT'
     description TEXT NOT NULL,
     date_detection DATETIME DEFAULT CURRENT_TIMESTAMP,
     statut_resolution TEXT DEFAULT 'A_VERIFIER', -- 'A_VERIFIER', 'CORRIGE', 'IGNORE'
@@ -138,7 +136,7 @@ CREATE TABLE anomalies (
     FOREIGN KEY (id_position_2) REFERENCES positions_administratives(id_position) ON DELETE SET NULL
 );
 
--- 9. PARAMÉTRAGE DES CONTRAINTES ET RÈGLES MÉTIER
+-- 9. PARAMÉTRAGE DES CONTRAINTES, CHEMINS D'ÉCHANGE ET RÈGLES MÉTIER
 CREATE TABLE parametres_application (
     cle_parametre TEXT PRIMARY KEY,
     valeur_parametre TEXT NOT NULL,
@@ -151,7 +149,7 @@ CREATE TABLE historique_audit (
     id_historique INTEGER PRIMARY KEY AUTOINCREMENT,
     date_action DATETIME DEFAULT CURRENT_TIMESTAMP,
     id_auteur INTEGER, -- L'utilisateur ayant fait l'action
-    type_action TEXT NOT NULL, -- 'CREATION_DEMANDE', 'VALIDATION_N1', 'VALIDATION_N2', 'REFUS', 'MODIF_PLANNING', 'IMPORT_CSV'
+    type_action TEXT NOT NULL, -- 'CREATION_DEMANDE', 'VALIDATION_N1', 'VALIDATION_N2', 'REFUS', 'A_REVOIR', 'MODIF_PLANNING', 'IMPORT_EFFECTIFS', 'IMPORT_XLSX', 'EXPORT_XLSX', 'NOTIF_OUTLOOK'
     cible_table TEXT NOT NULL,
     id_enregistrement_cible INTEGER,
     anciennes_valeurs TEXT, -- Stockable en JSON
