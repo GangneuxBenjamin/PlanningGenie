@@ -1,7 +1,7 @@
 import { AgentApiClient } from "./agent-api.js?v=7";
 import { MonthCalendarView } from "./agent-calendar.js?v=7";
 import { PositionFormController } from "./agent-form.js?v=6";
-import { PositionsTableView } from "./agent-positions-table.js?v=6";
+import { PositionsTableView } from "./agent-positions-table.js?v=7";
 import { TabNavigator } from "./agent-tabs.js?v=6";
 import { TileManager } from "./agent-tiles.js?v=6";
 
@@ -373,8 +373,20 @@ async function loadDashboard() {
   formController.populateTypes(data.types_positions);
   calendarView.renderAllLegends(data.types_positions);
   calendarView.renderAllCalendars(data.month, data.planning);
-  tableView.render(data.positions);
+const exceptionalPositions = (data.positions || []).filter((pos) => {
+  const raw = `${pos?.code_type || ""} ${pos?.categorie || ""} ${pos?.type_libelle || ""} ${pos?.libelle || ""}`
+    .toUpperCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
 
+  return (
+    pos?.code_type === "ABS_EXCEPTIONNELLE" ||
+    raw.includes("ABS_EXCEPTIONNELLE") ||
+    raw.includes("EXCEPTIONNEL")
+  );
+});
+
+tableView.render(exceptionalPositions);
   tileManager.applyLayout();
   bindColorSettings(data);
   calendarView.removeLogoutNavItems();
