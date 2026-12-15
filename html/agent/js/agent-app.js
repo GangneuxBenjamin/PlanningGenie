@@ -1,6 +1,6 @@
 import { AgentApiClient } from "./agent-api.js?v=7";
-import { MonthCalendarView } from "./agent-calendar.js?v=7";
-import { PositionFormController } from "./agent-form.js?v=6";
+import { formatDateFr, MonthCalendarView } from "./agent-calendar.js?v=11";
+import { PositionFormController } from "./agent-form.js?v=7";
 import { PositionsTableView } from "./agent-positions-table.js?v=7";
 import { TabNavigator } from "./agent-tabs.js?v=6";
 import { TileManager } from "./agent-tiles.js?v=6";
@@ -48,7 +48,11 @@ function getLocalTodayIso() {
 const effectiveLogin = getEffectiveLogin();
 
 const apiClient = new AgentApiClient(effectiveLogin);
-const calendarView = new MonthCalendarView();
+const calendarView = new MonthCalendarView({
+  onPlanningUpdated: async () => {
+    await loadDashboard();
+  }
+});
 const tableView = new PositionsTableView();
 const tileManager = new TileManager(effectiveLogin);
 
@@ -96,7 +100,7 @@ async function loadRepasExclusions() {
       .map(
         (item) => `
         <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
-          <strong class="font-semibold">${escapeHtml(item.date_jour)}</strong>
+          <strong class="font-semibold">${escapeHtml(formatDateFr(item.date_jour))}</strong>
           ${item.motif ? `<span class="text-amber-700">(${escapeHtml(item.motif)})</span>` : ""}
           <button
             type="button"
@@ -130,6 +134,8 @@ async function submitMealExclusion(dateJour, nonMangeant, motif) {
     return;
   }
 
+  const dateFr = formatDateFr(dateJour);
+
   try {
     const { ok, status, data } = await apiClient.setMealExclusion({
       date_jour: dateJour,
@@ -149,8 +155,8 @@ async function submitMealExclusion(dateJour, nonMangeant, motif) {
     showRepasFeedback(
       "success",
       nonMangeant
-        ? `Enregistré : vous êtes marqué « non mangeant » le ${dateJour}.`
-        : `Indication retirée pour le ${dateJour}.`
+        ? `Enregistré : vous êtes marqué « non mangeant » le ${dateFr}.`
+        : `Indication retirée pour le ${dateFr}.`
     );
 
     if (!nonMangeant) {
@@ -305,7 +311,7 @@ function renderTileDemandesList(positions) {
     item.innerHTML = `
       <div class="min-w-0">
         <div class="font-medium truncate">${pos.type_libelle || pos.libelle || pos.code_type}</div>
-        <div class="font-mono text-[11px] text-marianne-muted">${pos.date_debut} → ${pos.date_fin}</div>
+        <div class="font-mono text-[11px] text-marianne-muted">${escapeHtml(formatDateFr(pos.date_debut))} → ${escapeHtml(formatDateFr(pos.date_fin))}</div>
       </div>
       <span class="shrink-0 px-2 py-0.5 rounded text-[11px] font-semibold bg-white border border-marianne-border">
         ${pos.statut_global}
@@ -373,20 +379,21 @@ async function loadDashboard() {
   formController.populateTypes(data.types_positions);
   calendarView.renderAllLegends(data.types_positions);
   calendarView.renderAllCalendars(data.month, data.planning);
-const exceptionalPositions = (data.positions || []).filter((pos) => {
-  const raw = `${pos?.code_type || ""} ${pos?.categorie || ""} ${pos?.type_libelle || ""} ${pos?.libelle || ""}`
-    .toUpperCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
 
-  return (
-    pos?.code_type === "ABS_EXCEPTIONNELLE" ||
-    raw.includes("ABS_EXCEPTIONNELLE") ||
-    raw.includes("EXCEPTIONNEL")
-  );
-});
+  const exceptionalPositions = (data.positions || []).filter((pos) => {
+    const raw = `${pos?.code_type || ""} ${pos?.categorie || ""} ${pos?.type_libelle || ""} ${pos?.libelle || ""}`
+      .toUpperCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
 
-tableView.render(exceptionalPositions);
+    return (
+      pos?.code_type === "ABS_EXCEPTIONNELLE" ||
+      raw.includes("ABS_EXCEPTIONNELLE") ||
+      raw.includes("EXCEPTIONNEL")
+    );
+  });
+
+  tableView.render(exceptionalPositions);
   tileManager.applyLayout();
   bindColorSettings(data);
   calendarView.removeLogoutNavItems();

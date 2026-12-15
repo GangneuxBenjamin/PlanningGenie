@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import os
+import re
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -11,7 +12,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from auth.windows_session import WindowsSessionResolver
 from db.connection import DatabaseConnectionManager
@@ -55,18 +56,28 @@ class PositionCreateRequest(BaseModel):
     demi_journee_debut: str = Field(default="MATIN")
     demi_journee_fin: str = Field(default="APRES_MIDI")
     duree_heures: float = Field(default=1.0, gt=0, le=MAX_HEURES_ABS_EXCEPTIONNELLE_PAR_JOUR)
+    intitule: Optional[str] = Field(default=None, max_length=200)
+    emplacement: Optional[str] = Field(default=None, max_length=120)
+    motif: str = Field(..., min_length=1, max_length=500)
+
+    @field_validator("motif")
+    @classmethod
+    def validate_motif_not_blank(cls, v: str) -> str:
+        cleaned = re.sub(r"^\[\d{2}:\d{2}-\d{2}:\d{2}\]\s*", "", v or "").strip()
+        if not cleaned:
+            raise ValueError("Le motif est obligatoire.")
+        return v.strip()
+
+
+class AgentPlanningPositionUpdateRequest(BaseModel):
+    code_type: Optional[str] = None
+    date_debut: Optional[date] = None
+    date_fin: Optional[date] = None
+    demi_journee_debut: Optional[str] = None
+    demi_journee_fin: Optional[str] = None
+    intitule: Optional[str] = Field(default=None, max_length=200)
+    emplacement: Optional[str] = Field(default=None, max_length=120)
     motif: Optional[str] = Field(default=None, max_length=500)
-
-
-class PositionColorUpdateRequest(BaseModel):
-    id_type_position: int
-    couleur_hex: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
-
-
-class ManagerDecisionRequest(BaseModel):
-    action: str = Field(pattern=r"^(VALIDER|REFUSER|DELEGUER)$")
-    id_suppleant: Optional[int] = None
-    commentaire: Optional[str] = Field(default=None, max_length=500)
 
 
 class ManagerPositionUpdateRequest(BaseModel):
@@ -74,6 +85,7 @@ class ManagerPositionUpdateRequest(BaseModel):
     code_type: Optional[str] = None
     date_debut: Optional[date] = None
     date_fin: Optional[date] = None
+    intitule: Optional[str] = Field(default=None, max_length=200)
     emplacement: Optional[str] = Field(default=None, max_length=120)
     motif: Optional[str] = Field(default=None, max_length=500)
     nouvel_agent_id: Optional[int] = None
@@ -84,7 +96,19 @@ class ManagerBulkPlanningRequest(BaseModel):
     date_debut: Optional[date] = None
     date_fin: Optional[date] = None
     code_type: str = Field(min_length=1)
+    intitule: Optional[str] = Field(default=None, max_length=200)
     emplacement: Optional[str] = Field(default=None, max_length=120)
+    motif: Optional[str] = Field(default=None, max_length=500)
+
+
+class PositionColorUpdateRequest(BaseModel):
+    id_type_position: int
+    couleur_hex: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class ManagerDecisionRequest(BaseModel):
+    action: str = Field(pattern=r"^(VALIDER|REFUSER)$")
+    commentaire: Optional[str] = Field(default=None, max_length=500)
 
 
 class ManagerDelegationRequest(BaseModel):
@@ -100,27 +124,20 @@ class AgentMealExclusionRequest(BaseModel):
     motif: Optional[str] = Field(default=None, max_length=250)
 
 
-class AdminLieuCreateRequest(BaseModel):
-    libelle: str = Field(min_length=1, max_length=120)
-
-
-class AdminLieuUpdateRequest(BaseModel):
-    libelle: Optional[str] = Field(default=None, min_length=1, max_length=120)
-    actif: Optional[bool] = None
-    update_positions: bool = True
-
-
-class AdminPositionForceRequest(BaseModel):
-    id_agent: int
-    id_type_position: int
-    date_debut: date
-    date_fin: date
-    emplacement: Optional[str] = Field(default=None, max_length=120)
-    motif: Optional[str] = Field(default=None, max_length=500)
-
-
 def _norm_key(s: str) -> str:
     return " ".join((s or "").strip().lower().split())
+
+
+def _est_type_exceptionnel(code_type: str, categorie: Optional[str], libelle: Optional[str]) -> bool:
+    c_u = (code_type or "").strip().upper()
+    cat_u = (categorie or "").strip().upper()
+    lib_u = (libelle or "").strip().upper()
+    return (
+        c_u == "ABS_EXCEPTIONNELLE"
+        or "EXCEPTIONNEL" in c_u
+        or "EXCEPTIONNEL" in cat_u
+        or "EXCEPTIONNEL" in lib_u
+    )
 
 
 def _verifier_plafond_absence_exceptionnelle(
@@ -130,6 +147,7 @@ def _verifier_plafond_absence_exceptionnelle(
     date_debut: date,
     date_fin: date,
     duree_heures: float,
+    exclude_id_position: Optional[int] = None,
 ) -> None:
     if date_fin < date_debut:
         raise ValueError("La date de fin doit être supérieure ou égale à la date de début.")
@@ -152,31 +170,27 @@ def _verifier_plafond_absence_exceptionnelle(
     lib_upper = (type_row["libelle"] if type_row and type_row["libelle"] else "").upper()
 
     combined = f"{code_upper} {cat_upper} {lib_upper}"
-    if any(k in combined for k in ("CONGE", "CONGÉ", "RTT", "A REVOIR", "À REVOIR", "A_REVOIR")):
-        raise ValueError("Les types Congés, RTT ou à revoir ne sont pas autorisés.")
+    if any(k in combined for k in ("A REVOIR", "À REVOIR", "A_REVOIR")):
+        raise ValueError("Les types à revoir ne sont pas autorisés.")
 
-    is_exceptional = (
-        code_upper == "ABS_EXCEPTIONNELLE"
-        or "EXCEPTIONNEL" in code_upper
-        or "EXCEPTIONNEL" in cat_upper
-        or "EXCEPTIONNEL" in lib_upper
-    )
+    if not _est_type_exceptionnel(code_upper, cat_upper, lib_upper):
+        return
 
-    if not is_exceptional:
-        raise ValueError("Seules les demandes d'absence exceptionnelle sont autorisées.")
-
-    existing_rows = cur.execute(
-        """
+    query = """
         SELECT p.date_debut, p.date_fin, p.motif
         FROM positions_administratives p
         JOIN types_positions tp ON p.id_type_position = tp.id_type_position
         WHERE p.id_agent = ?
           AND p.statut_global NOT IN ('REFUSE', 'ANNULE')
           AND p.date_debut <= ?
-          AND p.date_fin >= ?;
-        """,
-        (id_agent, date_fin.isoformat(), date_debut.isoformat()),
-    ).fetchall()
+          AND p.date_fin >= ?
+    """
+    params: list = [id_agent, date_fin.isoformat(), date_debut.isoformat()]
+    if exclude_id_position is not None:
+        query += " AND p.id_position != ?"
+        params.append(exclude_id_position)
+
+    existing_rows = cur.execute(query, tuple(params)).fetchall()
 
     def _heures_depuis_motif(motif_val: Optional[str]) -> float:
         if not motif_val:
@@ -216,7 +230,6 @@ def _get_suppleance_active_pour_suppleant(
     id_suppleant: int,
     today_iso: Optional[str] = None,
 ) -> Optional[dict]:
-    """Retourne la suppléance active aujourd'hui où id_suppleant est désigné suppléant."""
     conn.row_factory = sqlite3.Row
     day_ref = today_iso or date.today().isoformat()
     row = conn.execute(
@@ -261,11 +274,6 @@ def _resoudre_acces_et_titulaire(
     agent: dict,
     today_iso: Optional[str] = None,
 ) -> tuple[int, Optional[dict]]:
-    """
-    Vérifie l'accès à l'espace Manager et retourne (id_titulaire_effectif, suppleance_en_cours).
-    Si l'agent n'a pas un rôle manager/admin mais est suppléant actif aujourd'hui,
-    il obtient l'accès sur le périmètre du titulaire qui le supplée.
-    """
     role_code = str(agent.get("code_role") or "").upper()
     peut_valider = bool(agent.get("peut_valider"))
     acces_admin = bool(agent.get("acces_admin"))
@@ -313,36 +321,13 @@ def _verifier_acces_admin(agent: dict) -> None:
         )
 
 
-def _normaliser_libelle_lieu(raw: Optional[str]) -> str:
-    cleaned = " ".join((raw or "").strip().split())
-    if not cleaned:
-        raise HTTPException(status_code=400, detail="Le libellé du lieu ne peut pas être vide.")
-    return cleaned
-
-
 def _valider_emplacement_local(cur: sqlite3.Cursor, emplacement: Optional[str]) -> Optional[str]:
     if emplacement is None:
         return None
     cleaned = " ".join(emplacement.strip().split())
     if not cleaned:
         return None
-
-    row = cur.execute(
-        """
-        SELECT libelle
-        FROM lieux_autorises
-        WHERE COALESCE(actif, 1) = 1
-          AND LOWER(TRIM(libelle)) = LOWER(?)
-        LIMIT 1;
-        """,
-        (cleaned,),
-    ).fetchone()
-    if not row:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Lieu '{cleaned}' non autorisé : sélectionnez une ville de la liste locale.",
-        )
-    return row["libelle"]
+    return cleaned
 
 
 def _ensure_lieux_schema(conn: sqlite3.Connection) -> None:
@@ -353,6 +338,8 @@ def _ensure_lieux_schema(conn: sqlite3.Connection) -> None:
     }
     if "emplacement" not in cols:
         cur.execute("ALTER TABLE positions_administratives ADD COLUMN emplacement TEXT;")
+    if "intitule" not in cols:
+        cur.execute("ALTER TABLE positions_administratives ADD COLUMN intitule TEXT;")
 
     cur.execute(
         """
@@ -580,6 +567,7 @@ def get_agent_dashboard(
 
     with db_manager.connect() as conn:
         conn.row_factory = sqlite3.Row
+        _ensure_lieux_schema(conn)
         cur = conn.cursor()
 
         sup_en_cours = _get_suppleance_active_pour_suppleant(conn, int(agent["id_agent"]))
@@ -592,12 +580,8 @@ def get_agent_dashboard(
                        compte_rationnaire, necessite_validation, id_workflow_defaut
                 FROM types_positions
                 WHERE actif = 1
-                  AND UPPER(code_type) NOT LIKE '%CONGE%'
-                  AND UPPER(code_type) NOT LIKE '%RTT%'
                   AND UPPER(code_type) NOT LIKE '%A REVOIR%'
                   AND UPPER(code_type) NOT LIKE '%A_REVOIR%'
-                  AND UPPER(COALESCE(categorie, '')) NOT LIKE '%CONGE%'
-                  AND UPPER(COALESCE(categorie, '')) NOT LIKE '%RTT%'
                   AND UPPER(COALESCE(categorie, '')) NOT LIKE '%A REVOIR%'
                   AND UPPER(COALESCE(categorie, '')) NOT LIKE '%A_REVOIR%'
                   AND UPPER(libelle) NOT LIKE '%À REVOIR%'
@@ -622,6 +606,8 @@ def get_agent_dashboard(
                        p.demi_journee_debut,
                        p.date_fin,
                        p.demi_journee_fin,
+                       p.intitule,
+                       p.emplacement,
                        p.motif,
                        p.statut_global,
                        p.etape_courante,
@@ -660,12 +646,17 @@ def get_agent_dashboard(
             for r in cur.execute(
                 """
                 SELECT p.id_position,
+                       p.id_type_position,
                        tp.code_type,
                        tp.libelle,
                        tp.categorie,
                        tp.couleur_hex,
                        p.date_debut,
                        p.date_fin,
+                       p.demi_journee_debut,
+                       p.demi_journee_fin,
+                       p.intitule,
+                       p.emplacement,
                        p.statut_global,
                        p.motif
                 FROM positions_administratives p
@@ -714,6 +705,8 @@ def get_agent_dashboard(
                        p.demi_journee_debut,
                        p.date_fin,
                        p.demi_journee_fin,
+                       p.intitule,
+                       p.emplacement,
                        p.motif,
                        p.statut_global,
                        p.etape_courante,
@@ -724,6 +717,8 @@ def get_agent_dashboard(
                   AND (
                       UPPER(COALESCE(tp.categorie, '')) LIKE '%ABS%'
                       OR UPPER(COALESCE(tp.code_type, '')) LIKE '%ABS%'
+                      OR UPPER(COALESCE(tp.code_type, '')) LIKE '%CONGE%'
+                      OR UPPER(COALESCE(tp.libelle, '')) LIKE '%CONG%'
                   )
                   AND UPPER(TRIM(COALESCE(p.statut_global, ''))) NOT IN (
                       'REFUSE', 'REFUSEE', 'REFUSÉ', 'REFUSÉE',
@@ -753,6 +748,10 @@ def create_position(
     payload: PositionCreateRequest,
     agent: dict = Depends(get_current_agent),
 ):
+    motif_val = (payload.motif or "").strip()
+    if not motif_val:
+        raise HTTPException(status_code=400, detail="Le motif est obligatoire.")
+
     with db_manager.connect() as conn:
         try:
             _verifier_plafond_absence_exceptionnelle(
@@ -771,7 +770,7 @@ def create_position(
                 date_fin=payload.date_fin,
                 demi_journee_debut=payload.demi_journee_debut,
                 demi_journee_fin=payload.demi_journee_fin,
-                motif=payload.motif,
+                motif=motif_val,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -779,41 +778,453 @@ def create_position(
             raise HTTPException(status_code=404, detail=str(exc))
 
 
-@app.patch("/api/agent/settings/colors")
-def update_position_colors(
-    payload: PositionColorUpdateRequest,
+@app.post("/api/agent/planning/position", status_code=201)
+def create_agent_planning_position(
+    payload: PositionCreateRequest,
+    agent: dict = Depends(get_current_agent),
+):
+    if payload.date_fin < payload.date_debut:
+        raise HTTPException(
+            status_code=400,
+            detail="La date de fin doit être supérieure ou égale à la date de début.",
+        )
+
+    motif_val = (payload.motif or "").strip()
+    if not motif_val:
+        raise HTTPException(status_code=400, detail="Le motif est obligatoire.")
+
+    with db_manager.connect() as conn:
+        conn.row_factory = sqlite3.Row
+        _ensure_lieux_schema(conn)
+        cur = conn.cursor()
+
+        tp = cur.execute(
+            """
+            SELECT id_type_position, code_type, libelle, categorie, necessite_validation
+            FROM types_positions
+            WHERE UPPER(code_type) = UPPER(?)
+              AND COALESCE(actif, 1) = 1;
+            """,
+            (payload.code_type.strip(),),
+        ).fetchone()
+        if not tp:
+            raise HTTPException(status_code=400, detail="Type de position inconnu.")
+
+        code_u = (tp["code_type"] or "").strip().upper()
+        combined = f"{code_u} {(tp['categorie'] or '').upper()} {(tp['libelle'] or '').upper()}"
+        if any(k in combined for k in ("A REVOIR", "À REVOIR", "A_REVOIR")):
+            raise HTTPException(
+                status_code=400,
+                detail="Type de position non autorisé depuis le planning agent.",
+            )
+
+        try:
+            _verifier_plafond_absence_exceptionnelle(
+                conn=conn,
+                id_agent=int(agent["id_agent"]),
+                code_type=tp["code_type"],
+                date_debut=payload.date_debut,
+                date_fin=payload.date_fin,
+                duree_heures=payload.duree_heures,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        intitule_val = " ".join((payload.intitule or "").strip().split()) or None
+        emplacement_val = (
+            _valider_emplacement_local(cur, payload.emplacement)
+            if (payload.emplacement or "").strip()
+            else None
+        )
+
+        statut_val = (
+            "EN_ATTENTE"
+            if (
+                bool(tp["necessite_validation"])
+                or _est_type_exceptionnel(code_u, tp["categorie"], tp["libelle"])
+            )
+            else "VALIDE"
+        )
+
+        cur.execute(
+            """
+            INSERT INTO positions_administratives (
+                id_agent, id_type_position, date_debut, demi_journee_debut,
+                date_fin, demi_journee_fin, intitule, emplacement, motif,
+                statut_global, etape_courante, saisi_par
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?);
+            """,
+            (
+                int(agent["id_agent"]),
+                int(tp["id_type_position"]),
+                payload.date_debut.isoformat(),
+                payload.demi_journee_debut,
+                payload.date_fin.isoformat(),
+                payload.demi_journee_fin,
+                intitule_val,
+                emplacement_val,
+                motif_val,
+                statut_val,
+                int(agent["id_agent"]),
+            ),
+        )
+        new_id = cur.lastrowid
+
+        if statut_val == "EN_ATTENTE" and new_id:
+            cur.execute(
+                """
+                INSERT INTO validations_suivi (
+                    id_position, ordre_etape, id_valideur_prevu, statut_etape
+                )
+                VALUES (?, 1, ?, 'EN_ATTENTE');
+                """,
+                (new_id, agent.get("id_responsable_n1")),
+            )
+
+        _log_audit(
+            cur,
+            id_auteur=int(agent["id_agent"]),
+            type_action="CREATION_PLANNING_AGENT",
+            cible_table="positions_administratives",
+            id_enregistrement_cible=new_id,
+            anciennes_valeurs=None,
+            nouvelles_valeurs={
+                "code_type": tp["code_type"],
+                "date_debut": payload.date_debut.isoformat(),
+                "date_fin": payload.date_fin.isoformat(),
+                "intitule": intitule_val,
+                "emplacement": emplacement_val,
+                "motif": motif_val,
+                "statut_global": statut_val,
+            },
+            details=(
+                f"Ajout planning agent #{agent['id_agent']} : {tp['code_type']} "
+                f"({payload.date_debut}..{payload.date_fin}), lieu={emplacement_val or '-'}"
+            ),
+        )
+        conn.commit()
+
+    return {
+        "created": True,
+        "id_position": new_id,
+        "intitule": intitule_val,
+        "emplacement": emplacement_val,
+        "statut_global": statut_val,
+    }
+
+def _half_day_index(d: date, demi_journee: str | None) -> int:
+    """Convertit (date, MATIN|APRES_MIDI) en index entier ordonné de demi-journée."""
+    dj = (demi_journee or "MATIN").strip().upper()
+    offset = 1 if dj in ("APRES_MIDI", "APRES-MIDI", "PM") else 0
+    return d.toordinal() * 2 + offset
+
+
+def _compute_half_day_duration(
+    d_start: date, dj_start: str | None, d_end: date, dj_end: str | None
+) -> float:
+    start_idx = _half_day_index(d_start, dj_start)
+    end_idx = _half_day_index(d_end, dj_end)
+    slots = max(1, end_idx - start_idx + 1)
+    return round(slots * 0.5, 2)
+
+
+@app.patch("/api/agent/planning/position/{id_position}")
+def update_agent_planning_position(
+    id_position: int,
+    payload: AgentPlanningPositionUpdateRequest,
+    agent: dict = Depends(get_current_agent),
+):
+    with db_manager.connect() as conn:
+        conn.row_factory = sqlite3.Row
+        _ensure_lieux_schema(conn)
+        cur = conn.cursor()
+
+        row = cur.execute(
+            "SELECT * FROM positions_administratives WHERE id_position = ?;",
+            (id_position,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Position introuvable.")
+        if int(row["id_agent"]) != int(agent["id_agent"]):
+            raise HTTPException(status_code=403, detail="Vous ne pouvez modifier que votre propre planning.")
+
+        curr_tp = cur.execute(
+            "SELECT id_type_position, code_type, categorie, libelle, necessite_validation FROM types_positions WHERE id_type_position = ?;",
+            (row["id_type_position"],),
+        ).fetchone()
+
+        id_type_pos = int(row["id_type_position"])
+        effective_code = (curr_tp["code_type"] if curr_tp else "").strip().upper()
+        effective_cat = curr_tp["categorie"] if curr_tp else None
+        effective_lib = curr_tp["libelle"] if curr_tp else None
+        needs_val = bool(curr_tp["necessite_validation"]) if curr_tp else False
+
+        if payload.code_type:
+            tp_row = cur.execute(
+                "SELECT id_type_position, code_type, categorie, libelle, necessite_validation FROM types_positions WHERE UPPER(code_type) = UPPER(?) AND COALESCE(actif, 1) = 1;",
+                (payload.code_type.strip(),),
+            ).fetchone()
+            if not tp_row:
+                raise HTTPException(status_code=400, detail="Type de position inconnu.")
+            new_combined = f"{(tp_row['code_type'] or '').upper()} {(tp_row['categorie'] or '').upper()} {(tp_row['libelle'] or '').upper()}"
+            if any(k in new_combined for k in ("A REVOIR", "À REVOIR", "A_REVOIR")):
+                raise HTTPException(status_code=400, detail="Type de position non autorisé depuis le planning agent.")
+            id_type_pos = int(tp_row["id_type_position"])
+            effective_code = (tp_row["code_type"] or "").strip().upper()
+            effective_cat = tp_row["categorie"]
+            effective_lib = tp_row["libelle"]
+            needs_val = bool(tp_row["necessite_validation"])
+
+        new_start_dt = payload.date_debut or date.fromisoformat(row["date_debut"])
+        new_end_dt = payload.date_fin or date.fromisoformat(row["date_fin"])
+        if new_end_dt < new_start_dt:
+            raise HTTPException(
+                status_code=400,
+                detail="La date de fin doit être supérieure ou égale à la date de début.",
+            )
+
+        existing_dj_start = row["demi_journee_debut"] if "demi_journee_debut" in row.keys() else "MATIN"
+        existing_dj_end = row["demi_journee_fin"] if "demi_journee_fin" in row.keys() else "APRES_MIDI"
+        new_dj_start = (payload.demi_journee_debut or existing_dj_start or "MATIN").strip().upper()
+        new_dj_end = (payload.demi_journee_fin or existing_dj_end or "APRES_MIDI").strip().upper()
+
+        valid_half_days = {"MATIN", "APRES_MIDI"}
+        if new_dj_start not in valid_half_days or new_dj_end not in valid_half_days:
+            raise HTTPException(
+                status_code=400,
+                detail="Demi-journée invalide (attendu : MATIN ou APRES_MIDI).",
+            )
+
+        if (
+            new_start_dt == new_end_dt
+            and new_dj_start == "APRES_MIDI"
+            and new_dj_end == "MATIN"
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Sur une même journée, la demi-journée de fin ne peut pas précéder celle de début.",
+            )
+
+        raw_motif = payload.motif if payload.motif is not None else (row["motif"] or "")
+        new_motif = raw_motif.strip()
+        if not new_motif:
+            raise HTTPException(status_code=400, detail="Le motif est obligatoire.")
+
+        if _est_type_exceptionnel(effective_code, effective_cat, effective_lib):
+            cleaned_motif = re.sub(r"^\[\d{2}:\d{2}-\d{2}:\d{2}\]\s*", "", new_motif).strip()
+            if not cleaned_motif:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Le motif est obligatoire pour une absence exceptionnelle.",
+                )
+            try:
+                _verifier_plafond_absence_exceptionnelle(
+                    conn=conn,
+                    id_agent=int(agent["id_agent"]),
+                    code_type=effective_code,
+                    date_debut=new_start_dt,
+                    date_fin=new_end_dt,
+                    duree_heures=1.0,
+                    exclude_id_position=id_position,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+
+        # Vérification des chevauchements sur les demi-journées
+        new_start_idx = _half_day_index(new_start_dt, new_dj_start)
+        new_end_idx = _half_day_index(new_end_dt, new_dj_end)
+
+        other_rows = cur.execute(
+            """
+            SELECT id_position, date_debut, date_fin, demi_journee_debut, demi_journee_fin, statut_global
+            FROM positions_administratives
+            WHERE id_agent = ?
+              AND id_position != ?
+              AND UPPER(COALESCE(statut_global, '')) NOT IN ('REFUSE', 'REFUSEE', 'ANNULE', 'ANNULEE');
+            """,
+            (int(agent["id_agent"]), id_position),
+        ).fetchall()
+
+        for other in other_rows:
+            other_start_dt = date.fromisoformat(str(other["date_debut"])[:10])
+            other_end_dt = date.fromisoformat(str(other["date_fin"])[:10])
+            other_dj_start = other["demi_journee_debut"] if "demi_journee_debut" in other.keys() else "MATIN"
+            other_dj_end = other["demi_journee_fin"] if "demi_journee_fin" in other.keys() else "APRES_MIDI"
+
+            other_start_idx = _half_day_index(other_start_dt, other_dj_start)
+            other_end_idx = _half_day_index(other_end_dt, other_dj_end)
+
+            if new_start_idx <= other_end_idx and new_end_idx >= other_start_idx:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Ce créneau chevauche une position déjà enregistrée sur cette demi-journée.",
+                )
+
+        existing_intitule = row["intitule"] if "intitule" in row.keys() else None
+        new_intitule = (
+            (" ".join(payload.intitule.strip().split()) or None)
+            if payload.intitule is not None
+            else existing_intitule
+        )
+
+        existing_emp = row["emplacement"] if "emplacement" in row.keys() else None
+        if payload.emplacement is not None:
+            new_emplacement = (
+                _valider_emplacement_local(cur, payload.emplacement)
+                if payload.emplacement.strip()
+                else None
+            )
+        else:
+            new_emplacement = existing_emp
+
+        new_statut = (
+            "EN_ATTENTE"
+            if (needs_val or _est_type_exceptionnel(effective_code, effective_cat, effective_lib))
+            else "VALIDE"
+        )
+
+        has_duree_col = "duree_heures" in row.keys()
+        new_duree = _compute_half_day_duration(
+            new_start_dt, new_dj_start, new_end_dt, new_dj_end
+        )
+
+        if has_duree_col:
+            cur.execute(
+                """
+                UPDATE positions_administratives
+                SET id_type_position = ?,
+                    date_debut = ?,
+                    date_fin = ?,
+                    demi_journee_debut = ?,
+                    demi_journee_fin = ?,
+                    duree_heures = ?,
+                    intitule = ?,
+                    emplacement = ?,
+                    motif = ?,
+                    statut_global = ?,
+                    saisi_par = ?,
+                    date_derniere_modif = CURRENT_TIMESTAMP
+                WHERE id_position = ?;
+                """,
+                (
+                    id_type_pos,
+                    new_start_dt.isoformat(),
+                    new_end_dt.isoformat(),
+                    new_dj_start,
+                    new_dj_end,
+                    new_duree,
+                    new_intitule,
+                    new_emplacement,
+                    new_motif,
+                    new_statut,
+                    int(agent["id_agent"]),
+                    id_position,
+                ),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE positions_administratives
+                SET id_type_position = ?,
+                    date_debut = ?,
+                    date_fin = ?,
+                    demi_journee_debut = ?,
+                    demi_journee_fin = ?,
+                    intitule = ?,
+                    emplacement = ?,
+                    motif = ?,
+                    statut_global = ?,
+                    saisi_par = ?,
+                    date_derniere_modif = CURRENT_TIMESTAMP
+                WHERE id_position = ?;
+                """,
+                (
+                    id_type_pos,
+                    new_start_dt.isoformat(),
+                    new_end_dt.isoformat(),
+                    new_dj_start,
+                    new_dj_end,
+                    new_intitule,
+                    new_emplacement,
+                    new_motif,
+                    new_statut,
+                    int(agent["id_agent"]),
+                    id_position,
+                ),
+            )
+
+        _log_audit(
+            cur,
+            id_auteur=int(agent["id_agent"]),
+            type_action="MODIFICATION_PLANNING_AGENT",
+            cible_table="positions_administratives",
+            id_enregistrement_cible=id_position,
+            anciennes_valeurs={
+                "id_type_position": row["id_type_position"],
+                "date_debut": row["date_debut"],
+                "date_fin": row["date_fin"],
+                "demi_journee_debut": existing_dj_start,
+                "demi_journee_fin": existing_dj_end,
+                "intitule": existing_intitule,
+                "emplacement": existing_emp,
+                "motif": row["motif"],
+                "statut_global": row["statut_global"],
+            },
+            nouvelles_valeurs={
+                "id_type_position": id_type_pos,
+                "date_debut": new_start_dt.isoformat(),
+                "date_fin": new_end_dt.isoformat(),
+                "demi_journee_debut": new_dj_start,
+                "demi_journee_fin": new_dj_end,
+                "intitule": new_intitule,
+                "emplacement": new_emplacement,
+                "motif": new_motif,
+                "statut_global": new_statut,
+            },
+            details=f"Modification planning agent #{agent['id_agent']} position #{id_position}",
+        )
+        conn.commit()
+
+    return {
+        "updated": True,
+        "id_position": id_position,
+        "statut_global": new_statut,
+        "demi_journee_debut": new_dj_start,
+        "demi_journee_fin": new_dj_end,
+    }
+@app.delete("/api/agent/planning/position/{id_position}")
+def delete_agent_planning_position(
+    id_position: int,
     agent: dict = Depends(get_current_agent),
 ):
     with db_manager.connect() as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
-        row = cur.execute(
-            "SELECT id_type_position FROM types_positions WHERE id_type_position = ? AND actif = 1;",
-            (payload.id_type_position,),
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Type de position introuvable.")
 
-        cur.execute(
-            "UPDATE types_positions SET couleur_hex = ? WHERE id_type_position = ?;",
-            (payload.couleur_hex.upper(), payload.id_type_position),
+        existing = cur.execute(
+            "SELECT * FROM positions_administratives WHERE id_position = ?;",
+            (id_position,),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Position introuvable.")
+        if int(existing["id_agent"]) != int(agent["id_agent"]):
+            raise HTTPException(status_code=403, detail="Vous ne pouvez supprimer que votre propre planning.")
+
+        cur.execute("DELETE FROM positions_administratives WHERE id_position = ?;", (id_position,))
+        _log_audit(
+            cur,
+            id_auteur=int(agent["id_agent"]),
+            type_action="SUPPRESSION_PLANNING_AGENT",
+            cible_table="positions_administratives",
+            id_enregistrement_cible=id_position,
+            anciennes_valeurs=dict(existing),
+            nouvelles_valeurs=None,
+            details=f"Suppression planning agent #{agent['id_agent']} position #{id_position}",
         )
         conn.commit()
 
-        updated_types = [
-            dict(r)
-            for r in cur.execute(
-                """
-                SELECT id_type_position, code_type, libelle, categorie, couleur_hex,
-                       compte_rationnaire, necessite_validation, id_workflow_defaut
-                FROM types_positions
-                WHERE actif = 1
-                ORDER BY id_type_position;
-                """
-            ).fetchall()
-        ]
-
-    return {"updated": True, "types_positions": updated_types}
+    return {"deleted": True, "id_position": id_position}
 
 
 @app.get("/api/agent/repas")
@@ -887,17 +1298,14 @@ def _est_mangeant(
     code_u = (code_type or "").strip().upper()
     emp_u = (emplacement or "").strip().upper()
 
-    # Présent au poste -> mangeant
     if code_u == "PRESENT":
         return True
 
-    # Stage -> mangeant uniquement s'il est à la base (Angers)
     if code_u == "STAGE":
         if not emp_u:
             return False
         return any(kw in emp_u for kw in base_keywords)
 
-    # MISSION, ABS_EXCEP ou toute autre position -> non mangeant
     return False
 
 
@@ -914,7 +1322,6 @@ def get_manager_dashboard(
     except ValueError:
         ref_day = today_dt
 
-    # Recale sur le lundi (weekday() == 0) de la semaine de référence
     monday = ref_day - timedelta(days=ref_day.weekday())
     days_list = [(monday + timedelta(days=i)).isoformat() for i in range(7)]
     window_start = days_list[0]
@@ -993,7 +1400,7 @@ def get_manager_dashboard(
                 f"""
                 SELECT p.id_position, p.id_agent, p.id_type_position,
                        tp.code_type, tp.libelle AS type_libelle, tp.categorie, tp.couleur_hex,
-                       p.date_debut, p.date_fin, p.emplacement, p.motif, p.statut_global
+                       p.date_debut, p.date_fin, p.intitule, p.emplacement, p.motif, p.statut_global
                 FROM positions_administratives p
                 JOIN types_positions tp ON p.id_type_position = tp.id_type_position
                 WHERE p.id_agent IN ({placeholders})
@@ -1033,7 +1440,7 @@ def get_manager_dashboard(
                 f"""
                 SELECT p.id_position, p.id_agent, a.nom, a.prenom,
                        tp.code_type, tp.libelle AS type_libelle,
-                       p.date_debut, p.date_fin, p.emplacement, p.motif, p.statut_global
+                       p.date_debut, p.date_fin, p.intitule, p.emplacement, p.motif, p.statut_global
                 FROM positions_administratives p
                 JOIN agents a ON p.id_agent = a.id_agent
                 JOIN types_positions tp ON p.id_type_position = tp.id_type_position
@@ -1079,7 +1486,6 @@ def get_manager_dashboard(
         total_team = len(team_members)
         present_today = len(present_today_ids)
 
-        # --- Restauration Collective : Prévisionnel Semaine S+1 (Lundi -> Vendredi) ---
         next_monday = today_dt + timedelta(days=(7 - today_dt.weekday()))
         jours_fr = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"]
         rationnaire_s1 = []
@@ -1192,26 +1598,18 @@ def decide_manager_request(
 
         if payload.action == "VALIDER":
             new_status = "VALIDE"
-            new_motif = pos["motif"]
             audit_type = "VALIDATION_N1"
-        elif payload.action == "REFUSER":
-            new_status = "REFUSE"
-            new_motif = pos["motif"]
-            audit_type = "REFUS"
         else:
-            new_status = "A_REVOIR"
-            tag = f"[Délégué à #{payload.id_suppleant}]" if payload.id_suppleant else "[Délégué]"
-            base_m = (pos["motif"] or "").strip()
-            new_motif = f"{base_m} {tag}".strip() if tag not in base_m else base_m
-            audit_type = "A_REVOIR"
+            new_status = "REFUSE"
+            audit_type = "REFUS"
 
         cur.execute(
             """
             UPDATE positions_administratives
-            SET statut_global = ?, motif = ?, date_derniere_modif = CURRENT_TIMESTAMP
+            SET statut_global = ?, date_derniere_modif = CURRENT_TIMESTAMP
             WHERE id_position = ?;
             """,
-            (new_status, new_motif, id_position),
+            (new_status, id_position),
         )
         cur.execute(
             """
@@ -1223,7 +1621,7 @@ def decide_manager_request(
             WHERE id_position = ? AND ordre_etape = COALESCE(?, 1);
             """,
             (
-                "VALIDE" if payload.action == "VALIDER" else ("REFUSE" if payload.action == "REFUSER" else "A_REVOIR"),
+                new_status,
                 agent["id_agent"],
                 payload.commentaire,
                 id_position,
@@ -1237,8 +1635,8 @@ def decide_manager_request(
             cible_table="positions_administratives",
             id_enregistrement_cible=id_position,
             anciennes_valeurs={"statut_global": pos["statut_global"], "motif": pos["motif"]},
-            nouvelles_valeurs={"statut_global": new_status, "motif": new_motif},
-            details=f"suppleant={payload.id_suppleant}, commentaire={payload.commentaire or ''}",
+            nouvelles_valeurs={"statut_global": new_status, "motif": pos["motif"]},
+            details=f"commentaire={payload.commentaire or ''}",
         )
         conn.commit()
 
@@ -1266,7 +1664,6 @@ def update_manager_position(
             raise HTTPException(status_code=404, detail="Position introuvable.")
 
         id_type_pos = row["id_type_position"]
-        effective_code = ""
         if payload.code_type:
             tp_row = cur.execute(
                 "SELECT id_type_position, code_type FROM types_positions WHERE UPPER(code_type) = UPPER(?);",
@@ -1275,26 +1672,32 @@ def update_manager_position(
             if not tp_row:
                 raise HTTPException(status_code=400, detail="Type de position inconnu.")
             id_type_pos = tp_row["id_type_position"]
-            effective_code = (tp_row["code_type"] or "").strip().upper()
-        else:
-            tp_curr = cur.execute(
-                "SELECT code_type FROM types_positions WHERE id_type_position = ?;",
-                (id_type_pos,),
-            ).fetchone()
-            effective_code = (tp_curr["code_type"] or "").strip().upper() if tp_curr else ""
 
         new_start = payload.date_debut.isoformat() if payload.date_debut else row["date_debut"]
         new_end = payload.date_fin.isoformat() if payload.date_fin else row["date_fin"]
-        new_motif = payload.motif if payload.motif is not None else row["motif"]
+        raw_motif = payload.motif if payload.motif is not None else (row["motif"] or "")
+        new_motif = raw_motif.strip()
+        if not new_motif:
+            raise HTTPException(status_code=400, detail="Le motif est obligatoire.")
+
         new_agent = payload.nouvel_agent_id if payload.nouvel_agent_id else row["id_agent"]
+
+        existing_intitule = row["intitule"] if "intitule" in row.keys() else None
+        new_intitule = (
+            (" ".join(payload.intitule.strip().split()) or None)
+            if payload.intitule is not None
+            else existing_intitule
+        )
 
         existing_emp = row["emplacement"] if "emplacement" in row.keys() else None
         if payload.emplacement is not None:
-            new_emplacement = _valider_emplacement_local(cur, payload.emplacement)
-        elif effective_code in ("MISSION", "STAGE"):
-            new_emplacement = existing_emp
+            new_emplacement = (
+                _valider_emplacement_local(cur, payload.emplacement)
+                if payload.emplacement.strip()
+                else None
+            )
         else:
-            new_emplacement = None
+            new_emplacement = existing_emp
 
         cur.execute(
             """
@@ -1303,6 +1706,7 @@ def update_manager_position(
                 id_type_position = ?,
                 date_debut = ?,
                 date_fin = ?,
+                intitule = ?,
                 emplacement = ?,
                 motif = ?,
                 saisi_par = ?,
@@ -1314,6 +1718,7 @@ def update_manager_position(
                 id_type_pos,
                 new_start,
                 new_end,
+                new_intitule,
                 new_emplacement,
                 new_motif,
                 agent["id_agent"],
@@ -1331,6 +1736,7 @@ def update_manager_position(
                 "id_type_position": row["id_type_position"],
                 "date_debut": row["date_debut"],
                 "date_fin": row["date_fin"],
+                "intitule": existing_intitule,
                 "emplacement": existing_emp,
                 "motif": row["motif"],
             },
@@ -1339,6 +1745,7 @@ def update_manager_position(
                 "id_type_position": id_type_pos,
                 "date_debut": new_start,
                 "date_fin": new_end,
+                "intitule": new_intitule,
                 "emplacement": new_emplacement,
                 "motif": new_motif,
             },
@@ -1390,11 +1797,12 @@ def apply_manager_bulk_planning(
     agent: dict = Depends(get_current_agent),
 ):
     chosen_code = payload.code_type.strip().upper()
-    if chosen_code not in ("PRESENT", "MISSION", "STAGE"):
-        raise HTTPException(
-            status_code=400,
-            detail="Position non autorisée (uniquement Présent au poste, Mission extérieure ou Stage).",
-        )
+    if not chosen_code:
+        raise HTTPException(status_code=400, detail="Type de position requis.")
+
+    motif_val = " ".join((payload.motif or "").strip().split())
+    if not motif_val:
+        raise HTTPException(status_code=400, detail="Le motif est obligatoire.")
 
     d_start = (payload.date_debut or date.today()).isoformat()
     d_end = (payload.date_fin or date.fromisoformat(d_start)).isoformat()
@@ -1407,9 +1815,10 @@ def apply_manager_bulk_planning(
         _ensure_lieux_schema(conn)
         cur = conn.cursor()
 
+        intitule_val = " ".join((payload.intitule or "").strip().split()) or None
         emplacement_val = (
             _valider_emplacement_local(cur, payload.emplacement)
-            if chosen_code in ("MISSION", "STAGE")
+            if (payload.emplacement or "").strip()
             else None
         )
 
@@ -1463,11 +1872,12 @@ def apply_manager_bulk_planning(
                 """
                 INSERT INTO positions_administratives (
                     id_agent, id_type_position, date_debut, demi_journee_debut,
-                    date_fin, demi_journee_fin, emplacement, motif, statut_global, etape_courante, saisi_par
+                    date_fin, demi_journee_fin, intitule, emplacement, motif,
+                    statut_global, etape_courante, saisi_par
                 )
-                VALUES (?, ?, ?, 'MATIN', ?, 'APRES_MIDI', ?, 'Mise à jour rapide Manager N+1', 'VALIDE', 1, ?);
+                VALUES (?, ?, ?, 'MATIN', ?, 'APRES_MIDI', ?, ?, ?, 'VALIDE', 1, ?);
                 """,
-                (aid, id_tp, d_start, d_end, emplacement_val, agent["id_agent"]),
+                (aid, id_tp, d_start, d_end, intitule_val, emplacement_val, motif_val, agent["id_agent"]),
             )
             count_created += 1
 
@@ -1482,7 +1892,9 @@ def apply_manager_bulk_planning(
                 "id_type_position": id_tp,
                 "date_debut": d_start,
                 "date_fin": d_end,
+                "intitule": intitule_val,
                 "emplacement": emplacement_val,
+                "motif": motif_val,
                 "agents": agent_ids,
             },
             details=f"code={chosen_code}, agents={len(agent_ids)}, {d_start}..{d_end}, lieu={emplacement_val or '-'}",
@@ -1561,200 +1973,6 @@ def create_manager_delegation(
         "date_fin": payload.date_fin.isoformat(),
         "deleguer_droits": payload.deleguer_droits,
     }
-
-
-@app.get("/api/admin/lieux")
-def list_admin_lieux(
-    include_inactive: bool = Query(default=True),
-    agent: dict = Depends(get_current_agent),
-):
-    with db_manager.connect() as conn:
-        conn.row_factory = sqlite3.Row
-        _ensure_lieux_schema(conn)
-        sql = "SELECT id_lieu, libelle, COALESCE(actif, 1) AS actif FROM lieux_autorises"
-        if not include_inactive:
-            sql += " WHERE COALESCE(actif, 1) = 1"
-        sql += " ORDER BY LOWER(libelle), id_lieu;"
-        rows = [dict(r) for r in conn.execute(sql).fetchall()]
-    return {"lieux": rows}
-
-
-@app.post("/api/admin/lieux", status_code=201)
-def create_admin_lieu(
-    payload: AdminLieuCreateRequest,
-    agent: dict = Depends(get_current_agent),
-):
-    with db_manager.connect() as conn:
-        _verifier_acces_admin(agent)
-        conn.row_factory = sqlite3.Row
-        _ensure_lieux_schema(conn)
-        cur = conn.cursor()
-
-        libelle = _normaliser_libelle_lieu(payload.libelle)
-        existing = cur.execute(
-            "SELECT id_lieu, libelle, actif FROM lieux_autorises WHERE LOWER(TRIM(libelle)) = LOWER(?);",
-            (libelle,),
-        ).fetchone()
-
-        if existing:
-            if not existing["actif"]:
-                cur.execute(
-                    "UPDATE lieux_autorises SET libelle = ?, actif = 1 WHERE id_lieu = ?;",
-                    (libelle, existing["id_lieu"]),
-                )
-                _log_audit(
-                    cur,
-                    id_auteur=agent["id_agent"],
-                    type_action="MODIF_PARAMETRAGE",
-                    cible_table="lieux_autorises",
-                    id_enregistrement_cible=existing["id_lieu"],
-                    anciennes_valeurs=dict(existing),
-                    nouvelles_valeurs={"libelle": libelle, "actif": 1},
-                    details=f"Réactivation et mise à jour du lieu '{libelle}'",
-                )
-                conn.commit()
-                return {"id_lieu": existing["id_lieu"], "libelle": libelle, "actif": 1, "reactivated": True}
-            raise HTTPException(status_code=409, detail="Ce lieu existe déjà dans la liste.")
-
-        cur.execute(
-            "INSERT INTO lieux_autorises (libelle, actif) VALUES (?, 1);",
-            (libelle,),
-        )
-        new_id = cur.lastrowid
-        _log_audit(
-            cur,
-            id_auteur=agent["id_agent"],
-            type_action="CREATION_PARAMETRAGE",
-            cible_table="lieux_autorises",
-            id_enregistrement_cible=new_id,
-            anciennes_valeurs=None,
-            nouvelles_valeurs={"libelle": libelle, "actif": 1},
-            details=f"Ajout du lieu autorisé '{libelle}'",
-        )
-        conn.commit()
-
-    return {"id_lieu": new_id, "libelle": libelle, "actif": 1}
-
-
-@app.patch("/api/admin/lieux/{id_lieu}")
-def update_admin_lieu(
-    id_lieu: int,
-    payload: AdminLieuUpdateRequest,
-    agent: dict = Depends(get_current_agent),
-):
-    with db_manager.connect() as conn:
-        _verifier_acces_admin(agent)
-        conn.row_factory = sqlite3.Row
-        _ensure_lieux_schema(conn)
-        cur = conn.cursor()
-
-        row = cur.execute(
-            "SELECT id_lieu, libelle, COALESCE(actif, 1) AS actif FROM lieux_autorises WHERE id_lieu = ?;",
-            (id_lieu,),
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Lieu introuvable.")
-
-        new_libelle = _normaliser_libelle_lieu(payload.libelle) if payload.libelle is not None else row["libelle"]
-        new_actif = int(bool(payload.actif)) if payload.actif is not None else int(row["actif"])
-
-        conflict = cur.execute(
-            "SELECT id_lieu FROM lieux_autorises WHERE LOWER(TRIM(libelle)) = LOWER(?) AND id_lieu != ?;",
-            (new_libelle, id_lieu),
-        ).fetchone()
-        if conflict:
-            raise HTTPException(status_code=409, detail="Un autre lieu porte déjà ce libellé.")
-
-        cur.execute(
-            "UPDATE lieux_autorises SET libelle = ?, actif = ? WHERE id_lieu = ?;",
-            (new_libelle, new_actif, id_lieu),
-        )
-
-        updated_positions = 0
-        if payload.update_positions and new_libelle != row["libelle"]:
-            upd = cur.execute(
-                """
-                UPDATE positions_administratives
-                SET emplacement = ?, date_derniere_modif = CURRENT_TIMESTAMP
-                WHERE LOWER(TRIM(COALESCE(emplacement, ''))) = LOWER(?);
-                """,
-                (new_libelle, row["libelle"]),
-            )
-            updated_positions = upd.rowcount or 0
-
-        _log_audit(
-            cur,
-            id_auteur=agent["id_agent"],
-            type_action="MODIF_PARAMETRAGE",
-            cible_table="lieux_autorises",
-            id_enregistrement_cible=id_lieu,
-            anciennes_valeurs={"libelle": row["libelle"], "actif": row["actif"]},
-            nouvelles_valeurs={
-                "libelle": new_libelle,
-                "actif": new_actif,
-                "positions_mises_a_jour": updated_positions,
-            },
-            details=f"Correction/MAJ lieu #{id_lieu}: '{row['libelle']}' -> '{new_libelle}' (actif={new_actif})",
-        )
-        conn.commit()
-
-    return {
-        "updated": True,
-        "id_lieu": id_lieu,
-        "libelle": new_libelle,
-        "actif": bool(new_actif),
-        "positions_mises_a_jour": updated_positions,
-    }
-
-
-@app.delete("/api/admin/lieux/{id_lieu}")
-def delete_admin_lieu(
-    id_lieu: int,
-    agent: dict = Depends(get_current_agent),
-):
-    with db_manager.connect() as conn:
-        _verifier_acces_admin(agent)
-        conn.row_factory = sqlite3.Row
-        _ensure_lieux_schema(conn)
-        cur = conn.cursor()
-
-        row = cur.execute(
-            "SELECT id_lieu, libelle, COALESCE(actif, 1) AS actif FROM lieux_autorises WHERE id_lieu = ?;",
-            (id_lieu,),
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Lieu introuvable.")
-
-        used_row = cur.execute(
-            """
-            SELECT COUNT(*) AS cnt
-            FROM positions_administratives
-            WHERE LOWER(TRIM(COALESCE(emplacement, ''))) = LOWER(?);
-            """,
-            (row["libelle"],),
-        ).fetchone()
-        used_count = used_row["cnt"] if used_row else 0
-
-        if used_count > 0:
-            cur.execute("UPDATE lieux_autorises SET actif = 0 WHERE id_lieu = ?;", (id_lieu,))
-            mode = "desactivated"
-        else:
-            cur.execute("DELETE FROM lieux_autorises WHERE id_lieu = ?;", (id_lieu,))
-            mode = "deleted"
-
-        _log_audit(
-            cur,
-            id_auteur=agent["id_agent"],
-            type_action="MODIF_PARAMETRAGE",
-            cible_table="lieux_autorises",
-            id_enregistrement_cible=id_lieu,
-            anciennes_valeurs=dict(row),
-            nouvelles_valeurs={"mode": mode, "positions_liees": used_count},
-            details=f"{mode} lieu '{row['libelle']}' (utilisé {used_count} fois)",
-        )
-        conn.commit()
-
-    return {"ok": True, "mode": mode, "id_lieu": id_lieu}
 
 
 @app.post("/api/admin/agents/import-csv")
@@ -2026,17 +2244,6 @@ def get_admin_dashboard(agent: dict = Depends(get_current_agent)):
             ).fetchall()
         ]
 
-        lieux = [
-            dict(r)
-            for r in cur.execute(
-                """
-                SELECT id_lieu, libelle, COALESCE(actif, 1) AS actif
-                FROM lieux_autorises
-                ORDER BY LOWER(libelle), id_lieu;
-                """
-            ).fetchall()
-        ]
-
         absence_requests = [
             dict(r)
             for r in cur.execute(
@@ -2093,7 +2300,6 @@ def get_admin_dashboard(agent: dict = Depends(get_current_agent)):
             ).fetchall()
         ]
 
-        # --- 1. KPIs globaux Admin ---
         total_effectifs_row = cur.execute(
             "SELECT COUNT(*) AS cnt FROM agents WHERE COALESCE(actif, 1) = 1;"
         ).fetchone()
@@ -2142,7 +2348,6 @@ def get_admin_dashboard(agent: dict = Depends(get_current_agent)):
         "kpis": admin_kpis,
         "agents": agents_rows,
         "types_positions": types_positions,
-        "lieux": lieux,
         "absence_requests": absence_requests,
         "audit": audit_rows,
     }

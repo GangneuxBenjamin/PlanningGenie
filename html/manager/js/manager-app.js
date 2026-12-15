@@ -265,18 +265,44 @@ function bindEvents() {
     hideContextMenu();
     if (!canEditPlanningInCurrentContext(state)) return;
     const tgt = state.contextTarget;
-    if (!tgt?.position) return;
+    if (!tgt) return;
 
-    state.modalMode = "edit";
-    document.getElementById("mgr-modal-title").textContent = "Modifier la position";
+    const pos = tgt.position || null;
+    state.modalMode = pos?.id_position ? "edit" : "create";
+
+    const agentName = tgt.member
+      ? `${tgt.member.prenom || ""} ${tgt.member.nom || ""}`.trim()
+      : "";
+    document.getElementById("mgr-modal-title").textContent = pos?.id_position
+      ? `Modifier la position${agentName ? ` — ${agentName}` : ""}`
+      : `Définir une position${agentName ? ` — ${agentName}` : ""}`;
+
     document.getElementById("mgr-field-type").classList.remove("hidden");
     document.getElementById("mgr-field-agent").classList.add("hidden");
     document.getElementById("mgr-field-dates").classList.remove("hidden");
 
-    document.getElementById("mgr-modal-type").value = tgt.position.code_type || "";
-    document.getElementById("mgr-modal-start").value = tgt.position.date_debut || tgt.dayIso;
-    document.getElementById("mgr-modal-end").value = tgt.position.date_fin || tgt.dayIso;
-    document.getElementById("mgr-modal-motif").value = tgt.position.motif || "";
+    const typeSel = document.getElementById("mgr-modal-type");
+    typeSel.value = pos?.code_type || typeSel.options[0]?.value || "PRESENT";
+
+    document.getElementById("mgr-modal-start").value = pos?.date_debut || tgt.dayIso;
+    document.getElementById("mgr-modal-end").value = pos?.date_fin || tgt.dayIso;
+
+    const intituleEl = document.getElementById("mgr-modal-intitule");
+    const empEl = document.getElementById("mgr-modal-emplacement");
+    const motifEl = document.getElementById("mgr-modal-motif");
+    if (motifEl) {
+      const existingMotif = (pos?.motif || "").trim();
+      const isAutoPlaceholder =
+        /^Position\s+[A-Z_]+$/i.test(existingMotif) ||
+        /^Affectation initiale\s*\(/i.test(existingMotif);
+      motifEl.value = isAutoPlaceholder ? "" : existingMotif;
+      motifEl.required = true;
+    }
+    if (empEl) empEl.value = pos?.emplacement || "";
+    if (motifEl) {
+      motifEl.value = pos?.motif || "";
+      motifEl.required = true;
+    }
 
     editModal.classList.remove("hidden");
     editModal.classList.add("flex");
@@ -310,7 +336,16 @@ function bindEvents() {
     document.getElementById("mgr-field-dates").classList.add("hidden");
 
     document.getElementById("mgr-modal-agent").value = String(tgt.position.id_agent);
-    document.getElementById("mgr-modal-motif").value = tgt.position.motif || "";
+
+    const intituleEl = document.getElementById("mgr-modal-intitule");
+    const empEl = document.getElementById("mgr-modal-emplacement");
+    const motifEl = document.getElementById("mgr-modal-motif");
+    if (intituleEl) intituleEl.value = tgt.position.intitule || "";
+    if (empEl) empEl.value = tgt.position.emplacement || "";
+    if (motifEl) {
+      motifEl.value = tgt.position.motif || "";
+      motifEl.required = true;
+    }
 
     editModal.classList.remove("hidden");
     editModal.classList.add("flex");
@@ -320,12 +355,59 @@ function bindEvents() {
 
   document.getElementById("mgr-modal-save")?.addEventListener("click", async () => {
     if (!canEditPlanningInCurrentContext(state)) return;
-    const pos = state.contextTarget?.position;
-    if (!pos?.id_position) return;
+    const tgt = state.contextTarget;
+    if (!tgt) return;
+    const pos = tgt.position || null;
+
+    const intituleVal = (document.getElementById("mgr-modal-intitule")?.value || "").trim() || null;
+    const emplacementVal = (document.getElementById("mgr-modal-emplacement")?.value || "").trim() || null;
+    const motifInput = document.getElementById("mgr-modal-motif");
+    const motifVal = (motifInput?.value || "").trim();
+
+    if (!motifVal) {
+      alert("Le motif est obligatoire.");
+      motifInput?.focus();
+      return;
+    }
+
+    if (state.modalMode === "create" || !pos?.id_position) {
+      const codeType = document.getElementById("mgr-modal-type").value || "PRESENT";
+      const dateDebut = document.getElementById("mgr-modal-start").value || tgt.dayIso;
+      const dateFin = document.getElementById("mgr-modal-end").value || dateDebut;
+      const agentId = tgt.member?.id_agent;
+
+      if (!agentId) return;
+
+      const resp = await fetch(scopedUrl("/api/manager/planning/bulk"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id_agents: [agentId],
+          date_debut: dateDebut,
+          date_fin: dateFin,
+          code_type: codeType,
+          intitule: intituleVal,
+          emplacement: emplacementVal,
+          motif: motifVal,
+        }),
+      });
+      if (handleAuthOrAccessError(resp.status, state)) return;
+
+      if (resp.ok) {
+        closeEditModal();
+        await loadManagerDashboard();
+      } else {
+        const errData = await resp.json().catch(() => ({}));
+        alert(errData.detail || `Erreur (${resp.status}) lors de l'enregistrement.`);
+      }
+      return;
+    }
 
     const body = {
       id_position: pos.id_position,
-      motif: document.getElementById("mgr-modal-motif").value,
+      intitule: intituleVal,
+      emplacement: emplacementVal,
+      motif: motifVal,
     };
 
     if (state.modalMode === "edit") {
@@ -346,6 +428,9 @@ function bindEvents() {
     if (resp.ok) {
       closeEditModal();
       await loadManagerDashboard();
+    } else {
+      const errData = await resp.json().catch(() => ({}));
+      alert(errData.detail || `Erreur (${resp.status}) lors de la modification.`);
     }
   });
 
@@ -387,10 +472,20 @@ function bindEvents() {
     const dStart = document.getElementById("bulk-date-start")?.value || state.startDate;
     const dEnd = document.getElementById("bulk-date-end")?.value || dStart;
     const codeType = document.getElementById("bulk-position-type")?.value || "";
+    const intitule = (document.getElementById("bulk-intitule")?.value || "").trim() || null;
+    const emplacement = (document.getElementById("bulk-emplacement")?.value || "").trim() || null;
+    const motifInput = document.getElementById("bulk-motif");
+    const motif = (motifInput?.value || "").trim();
     const fb = document.getElementById("bulk-feedback");
 
     if (!codeType) {
       if (fb) fb.textContent = "Sélectionnez une position.";
+      return;
+    }
+
+    if (!motif) {
+      if (fb) fb.textContent = "Le motif est obligatoire.";
+      motifInput?.focus();
       return;
     }
 
@@ -401,6 +496,9 @@ function bindEvents() {
         date_debut: dStart,
         date_fin: dEnd,
         code_type: codeType,
+        intitule,
+        emplacement,
+        motif,
       }),
     });
     if (handleAuthOrAccessError(resp.status, state)) return;

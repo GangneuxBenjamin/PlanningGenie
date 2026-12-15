@@ -810,8 +810,100 @@ def add_team_agents() -> None:
         conn.commit()
 
     print(f"Nouveaux agents ajoutés sans modifier l'existant dans : {DB_PATH}")
+def ensure_position_intitule_and_emplacement_columns() -> None:
+    if not DB_PATH.exists():
+        raise FileNotFoundError(f"Base SQLite introuvable : {DB_PATH}")
 
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("PRAGMA foreign_keys = ON;")
 
+        existing_columns = {
+            row[1].lower()
+            for row in conn.execute("PRAGMA table_info(positions_administratives);").fetchall()
+        }
+
+        if "intitule" not in existing_columns:
+            conn.execute("ALTER TABLE positions_administratives ADD COLUMN intitule TEXT;")
+
+        if "emplacement" not in existing_columns:
+            conn.execute("ALTER TABLE positions_administratives ADD COLUMN emplacement TEXT;")
+
+        conn.commit()
+
+    print(f"Colonnes 'intitule' et 'emplacement' vérifiées dans : {DB_PATH}")
+
+def ensure_conge_and_absence_types() -> None:
+    if not DB_PATH.exists():
+        raise FileNotFoundError(f"Base SQLite introuvable : {DB_PATH}")
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("PRAGMA foreign_keys = ON;")
+
+        table_cols = {
+            row[1].lower()
+            for row in conn.execute("PRAGMA table_info(types_positions);").fetchall()
+        }
+
+        desired_types = [
+            ("CONGE", "Congé", "ABSENCE", "#d97706", 0, 1),
+            ("ABSENCE", "Absence", "ABSENCE", "#dc2626", 0, 1),
+        ]
+
+        for code_type, libelle, categorie, couleur_hex, necessite_val, actif in desired_types:
+            existing = conn.execute(
+                "SELECT id_type_position FROM types_positions WHERE UPPER(code_type) = UPPER(?);",
+                (code_type,),
+            ).fetchone()
+
+            if existing:
+                updates = []
+                params = []
+                if "libelle" in table_cols:
+                    updates.append("libelle = ?")
+                    params.append(libelle)
+                if "categorie" in table_cols:
+                    updates.append("categorie = COALESCE(categorie, ?)")
+                    params.append(categorie)
+                if "couleur_hex" in table_cols:
+                    updates.append("couleur_hex = COALESCE(couleur_hex, ?)")
+                    params.append(couleur_hex)
+                if "actif" in table_cols:
+                    updates.append("actif = 1")
+
+                if updates:
+                    params.append(existing[0])
+                    conn.execute(
+                        f"UPDATE types_positions SET {', '.join(updates)} WHERE id_type_position = ?;",
+                        params,
+                    )
+            else:
+                cols = ["code_type"]
+                vals = [code_type]
+
+                if "libelle" in table_cols:
+                    cols.append("libelle")
+                    vals.append(libelle)
+                if "categorie" in table_cols:
+                    cols.append("categorie")
+                    vals.append(categorie)
+                if "couleur_hex" in table_cols:
+                    cols.append("couleur_hex")
+                    vals.append(couleur_hex)
+                if "necessite_validation" in table_cols:
+                    cols.append("necessite_validation")
+                    vals.append(necessite_val)
+                if "actif" in table_cols:
+                    cols.append("actif")
+                    vals.append(actif)
+
+                placeholders = ", ".join("?" for _ in cols)
+                conn.execute(
+                    f"INSERT INTO types_positions ({', '.join(cols)}) VALUES ({placeholders});",
+                    vals,
+                )
+
+        conn.commit()
+
+    print(f"Types 'CONGE' et 'ABSENCE' assurés dans : {DB_PATH}")
 if __name__ == "__main__":
-    add_team_agents()
-
+    ensure_conge_and_absence_types()
