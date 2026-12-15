@@ -1,4 +1,4 @@
-import { formatDateFr } from "./agent-calendar.js?v=11";
+import { formatDateFr } from "./agent-calendar.js?v=12";
 
 export class PositionFormController {
   constructor(apiClient, onSuccess) {

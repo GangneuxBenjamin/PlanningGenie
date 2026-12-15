@@ -1,4 +1,4 @@
-import { escapeHtml, formatDateFr, formatDayShort } from "./manager-utils.js";
+import { apiFetch, escapeHtml, formatDateFr, formatDayShort } from "./manager-utils.js";
 
 function formatRequestMotif(rawMotif) {
   const cleaned = String(rawMotif || "")
@@ -494,13 +494,12 @@ export function renderPendingRequests(requests, state, onReload) {
       const reqId = Number(btn.dataset.reqId);
       const action = btn.dataset.action;
 
-      const resp = await fetch(
+      const resp = await apiFetch(
         `/api/manager/requests/${reqId}/decision${
           state.currentLogin ? `?as_login=${encodeURIComponent(state.currentLogin)}` : ""
         }`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action }),
         }
       );

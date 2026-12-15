@@ -16,33 +16,18 @@ function formatHalfDayLabel(code) {
 }
 
 export class MonthCalendarView {
-  constructor(options = {}) {
+  constructor(apiClient, options = {}) {
+    this.apiClient = apiClient;
     this.typesPositions = [];
     this.onPlanningUpdated =
       typeof options.onPlanningUpdated === "function" ? options.onPlanningUpdated : null;
+    this.activeDropdown = null;
+    this._outsideClickHandler = null;
+    this._keydownHandler = null;
   }
 
   setTypesPositions(typesPositions) {
     this.typesPositions = Array.isArray(typesPositions) ? typesPositions : [];
-  }
-
-  getOverrideLogin() {
-    try {
-      const storedSession = JSON.parse(sessionStorage.getItem("planning_genie_session") || "null");
-      if (storedSession?.auth_mode === "override_dev") {
-        return storedSession.user?.login_windows || storedSession.as_login || null;
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  }
-
-  buildApiUrl(basePath) {
-    const login = this.getOverrideLogin();
-    if (!login) return basePath;
-    const sep = basePath.includes("?") ? "&" : "?";
-    return `${basePath}${sep}as_login=${encodeURIComponent(login)}`;
   }
 
   removeLogoutNavItems() {
@@ -159,6 +144,11 @@ export class MonthCalendarView {
     return trimmed;
   }
 
+  extractSlotFromMotif(rawMotif) {
+    const match = String(rawMotif || "").match(/\[(\d{2}:\d{2}-\d{2}:\d{2})\]/);
+    return match ? match[1] : "";
+  }
+
   positionCoversHalfDay(pos, dayIso, halfDay) {
     const start = String(pos?.date_debut || "").slice(0, 10);
     const end = String(pos?.date_fin || start).slice(0, 10);
@@ -187,91 +177,36 @@ export class MonthCalendarView {
     return Math.max(0, slots * 0.5);
   }
 
-  ensureHalfDaySelects(startInput, endInput) {
-    let halfStartSelect = document.getElementById("agent-pos-half-start");
-    let halfEndSelect = document.getElementById("agent-pos-half-end");
-
-    const buildSelect = (id, ariaLabel) => {
-      const sel = document.createElement("select");
-      sel.id = id;
-      sel.setAttribute("aria-label", ariaLabel);
-      sel.className =
-        "mt-1 w-full rounded border border-marianne-border bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-marianne-blue focus:outline-none";
-      sel.innerHTML = `
-        <option value="MATIN">Matin</option>
-        <option value="APRES_MIDI">Après-midi</option>
-      `;
-      return sel;
-    };
-
-    if (!halfStartSelect && startInput?.parentElement) {
-      halfStartSelect = buildSelect("agent-pos-half-start", "Demi-journée de début");
-      startInput.parentElement.appendChild(halfStartSelect);
+  closePlanningDropdown() {
+    if (this.activeDropdown) {
+      this.activeDropdown.remove();
+      this.activeDropdown = null;
     }
-    if (!halfEndSelect && endInput?.parentElement) {
-      halfEndSelect = buildSelect("agent-pos-half-end", "Demi-journée de fin");
-      endInput.parentElement.appendChild(halfEndSelect);
+    if (this._outsideClickHandler) {
+      document.removeEventListener("mousedown", this._outsideClickHandler);
+      this._outsideClickHandler = null;
     }
-
-    return { halfStartSelect, halfEndSelect };
+    if (this._keydownHandler) {
+      document.removeEventListener("keydown", this._keydownHandler);
+      this._keydownHandler = null;
+    }
   }
 
-  openPlanningModal({ dayIso, halfDay = null, position = null }) {
-    const modal = document.getElementById("agent-planning-modal");
-    if (!modal) {
-      console.warn("Modale #agent-planning-modal introuvable dans le DOM.");
-      return;
-    }
-
-    const titleEl = document.getElementById("agent-planning-modal-title");
-    const feedbackEl = document.getElementById("agent-planning-feedback");
-    const typeSelect = document.getElementById("agent-pos-type");
-    const startInput = document.getElementById("agent-pos-start");
-    const endInput = document.getElementById("agent-pos-end");
-    const intituleInput = document.getElementById("agent-pos-intitule");
-    const empInput = document.getElementById("agent-pos-emplacement");
-    const motifInput = document.getElementById("agent-pos-motif");
-    const deleteBtn = document.getElementById("agent-pos-delete");
-    const form = document.getElementById("agent-planning-form");
-
-    const { halfStartSelect, halfEndSelect } = this.ensureHalfDaySelects(startInput, endInput);
-
-    if (feedbackEl) {
-      feedbackEl.classList.add("hidden");
-      feedbackEl.textContent = "";
-    }
-
-    const availableTypes = this.getSelectableTypes();
-    if (typeSelect) {
-      typeSelect.innerHTML = "";
-      for (const tp of availableTypes) {
-        const opt = document.createElement("option");
-        opt.value = tp.code_type;
-        opt.textContent = tp.libelle || tp.code_type;
-        typeSelect.appendChild(opt);
-      }
-    }
+  openPlanningModal({ dayIso, halfDay = null, position = null, anchorEl = null }) {
+    this.closePlanningDropdown();
 
     const isEdit = Boolean(position && position.id_position);
-    const refDateIso = dayIso || position?.date_debut || "";
-    const halfSuffix = halfDay ? ` — ${formatHalfDayLabel(halfDay)}` : "";
-    if (titleEl) {
-      titleEl.textContent = isEdit
-        ? `Modifier ma position (${formatDateFr(refDateIso)}${halfSuffix})`
-        : `Définir ma position (${formatDateFr(dayIso || "")}${halfSuffix})`;
-    }
+    const availableTypes = this.getSelectableTypes();
+    const targetCode = String(
+      position?.code_type || availableTypes[0]?.code_type || "PRESENT"
+    ).toUpperCase();
 
-    if (typeSelect) {
-      const targetCode = String(
-        position?.code_type || availableTypes[0]?.code_type || "PRESENT"
-      ).toUpperCase();
-      if (!Array.from(typeSelect.options).some((o) => o.value === targetCode)) {
-        const opt = document.createElement("option");
-        opt.value = targetCode;
-        opt.textContent = position?.libelle || position?.type_libelle || targetCode;
-        typeSelect.appendChild(opt);
-      }
-      typeSelect.value = targetCode;
+    const typeOptions = [...availableTypes];
+    if (!typeOptions.some((o) => String(o.code_type).toUpperCase() === targetCode)) {
+      typeOptions.push({
+        code_type: targetCode,
+        libelle: position?.libelle || position?.type_libelle || targetCode,
+      });
     }
 
     const now = new Date();
@@ -279,151 +214,242 @@ export class MonthCalendarView {
       now.getDate()
     ).padStart(2, "0")}`;
 
-    if (startInput) startInput.value = position?.date_debut || dayIso || fallbackDay;
-    if (endInput) endInput.value = position?.date_fin || dayIso || fallbackDay;
+    const startVal = position?.date_debut || dayIso || fallbackDay;
+    const endVal = position?.date_fin || dayIso || fallbackDay;
+    const halfStartVal = isEdit
+      ? String(position?.demi_journee_debut || "MATIN").toUpperCase()
+      : halfDay || "MATIN";
+    const halfEndVal = isEdit
+      ? String(position?.demi_journee_fin || "APRES_MIDI").toUpperCase()
+      : halfDay || "APRES_MIDI";
+    const intituleVal = position?.intitule || "";
+    const empVal = position?.emplacement || "";
+    const motifVal = isEdit ? this.normalizeInitialMotif(position?.motif) : "";
 
-    if (halfStartSelect) {
-      halfStartSelect.value = isEdit
-        ? String(position?.demi_journee_debut || "MATIN").toUpperCase()
-        : halfDay || "MATIN";
-    }
-    if (halfEndSelect) {
-      halfEndSelect.value = isEdit
-        ? String(position?.demi_journee_fin || "APRES_MIDI").toUpperCase()
-        : halfDay || "APRES_MIDI";
+    const refDateIso = dayIso || position?.date_debut || "";
+    const halfSuffix = halfDay ? ` · ${formatHalfDayLabel(halfDay)}` : "";
+    const headerTitle = isEdit
+      ? `Modifier (${formatDateFr(refDateIso)}${halfSuffix})`
+      : `Position (${formatDateFr(dayIso || "")}${halfSuffix})`;
+
+    const escapeHtml = (str) =>
+      String(str ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+
+    const dropdown = document.createElement("div");
+    dropdown.id = "agent-planning-dropdown";
+    dropdown.className =
+      "fixed z-50 w-80 rounded-lg border border-marianne-border bg-white shadow-xl p-3 text-xs text-slate-900";
+
+    dropdown.innerHTML = `
+      <div class="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-200">
+        <span class="font-semibold text-slate-900 truncate">${escapeHtml(headerTitle)}</span>
+        <button type="button" data-dd-close class="text-slate-400 hover:text-slate-700 text-base leading-none px-1 cursor-pointer" title="Fermer">×</button>
+      </div>
+
+      <div data-dd-feedback class="hidden mb-2 rounded border px-2.5 py-1.5 text-[11px]"></div>
+
+      <form data-dd-form class="space-y-2">
+        <div>
+          <label class="block text-[11px] font-medium text-slate-700 mb-0.5">Type de position</label>
+          <select data-dd-type class="w-full rounded border border-marianne-border bg-white px-2 py-1.5 text-xs focus:border-marianne-blue focus:outline-none">
+            ${typeOptions
+              .map(
+                (tp) =>
+                  `<option value="${escapeHtml(tp.code_type)}" ${
+                    String(tp.code_type).toUpperCase() === targetCode ? "selected" : ""
+                  }>${escapeHtml(tp.libelle || tp.code_type)}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          <div>
+            <label class="block text-[11px] font-medium text-slate-700 mb-0.5">Du</label>
+            <input type="date" data-dd-start value="${escapeHtml(startVal)}" required class="w-full rounded border border-marianne-border px-2 py-1 text-xs focus:border-marianne-blue focus:outline-none" />
+            <select data-dd-half-start class="mt-1 w-full rounded border border-marianne-border bg-white px-2 py-1 text-xs focus:border-marianne-blue focus:outline-none">
+              <option value="MATIN" ${halfStartVal === "MATIN" ? "selected" : ""}>Matin</option>
+              <option value="APRES_MIDI" ${halfStartVal === "APRES_MIDI" ? "selected" : ""}>Après-midi</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium text-slate-700 mb-0.5">Au</label>
+            <input type="date" data-dd-end value="${escapeHtml(endVal)}" required class="w-full rounded border border-marianne-border px-2 py-1 text-xs focus:border-marianne-blue focus:outline-none" />
+            <select data-dd-half-end class="mt-1 w-full rounded border border-marianne-border bg-white px-2 py-1 text-xs focus:border-marianne-blue focus:outline-none">
+              <option value="MATIN" ${halfEndVal === "MATIN" ? "selected" : ""}>Matin</option>
+              <option value="APRES_MIDI" ${halfEndVal === "APRES_MIDI" ? "selected" : ""}>Après-midi</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-medium text-slate-700 mb-0.5">Motif <span class="text-red-600">*</span></label>
+          <input type="text" data-dd-motif value="${escapeHtml(motifVal)}" placeholder="Précisez le motif..." required class="w-full rounded border border-marianne-border px-2 py-1.5 text-xs focus:border-marianne-blue focus:outline-none" />
+        </div>
+
+        <details class="text-[11px] text-slate-600" ${intituleVal || empVal ? "open" : ""}>
+          <summary class="cursor-pointer select-none text-marianne-blue hover:underline">Options (intitulé, lieu)</summary>
+          <div class="mt-1.5 space-y-1.5">
+            <input type="text" data-dd-intitule value="${escapeHtml(intituleVal)}" placeholder="Intitulé (optionnel)" class="w-full rounded border border-marianne-border px-2 py-1 text-xs text-slate-900 focus:border-marianne-blue focus:outline-none" />
+            <input type="text" data-dd-emp value="${escapeHtml(empVal)}" placeholder="Emplacement / Lieu (optionnel)" class="w-full rounded border border-marianne-border px-2 py-1 text-xs text-slate-900 focus:border-marianne-blue focus:outline-none" />
+          </div>
+        </details>
+
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-200">
+          ${
+            isEdit
+              ? `<button type="button" data-dd-delete class="px-2.5 py-1 rounded border border-red-300 bg-red-50 text-red-700 hover:bg-red-100 font-medium cursor-pointer">Supprimer</button>`
+              : `<span></span>`
+          }
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-dd-cancel class="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">Annuler</button>
+            <button type="submit" class="px-3 py-1 rounded bg-marianne-blue text-white font-semibold hover:opacity-95 cursor-pointer">Enregistrer</button>
+          </div>
+        </div>
+      </form>
+    `;
+
+    document.body.appendChild(dropdown);
+    this.activeDropdown = dropdown;
+
+    const ddRect = dropdown.getBoundingClientRect();
+    const margin = 8;
+    let left = (window.innerWidth - ddRect.width) / 2;
+    let top = (window.innerHeight - ddRect.height) / 2;
+
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === "function") {
+      const rect = anchorEl.getBoundingClientRect();
+      left = rect.left;
+      top = rect.bottom + 6;
+
+      if (left + ddRect.width > window.innerWidth - margin) {
+        left = window.innerWidth - ddRect.width - margin;
+      }
+      if (left < margin) left = margin;
+
+      if (top + ddRect.height > window.innerHeight - margin) {
+        top = Math.max(margin, rect.top - ddRect.height - 6);
+      }
     }
 
-    if (intituleInput) intituleInput.value = position?.intitule || "";
-    if (empInput) empInput.value = position?.emplacement || "";
-    if (motifInput) {
-      motifInput.value = isEdit ? this.normalizeInitialMotif(position?.motif) : "";
-      motifInput.required = true;
-    }
+    dropdown.style.left = `${Math.round(left)}px`;
+    dropdown.style.top = `${Math.round(top)}px`;
 
-    const closeModal = () => {
-      modal.classList.add("hidden");
-      modal.classList.remove("flex");
+    const feedbackEl = dropdown.querySelector("[data-dd-feedback]");
+    const showDdError = (msg) => {
+      if (!feedbackEl) return;
+      feedbackEl.className =
+        "mb-2 rounded border px-2.5 py-1.5 text-[11px] bg-red-50 border-red-300 text-red-800";
+      feedbackEl.textContent = msg;
+      feedbackEl.classList.remove("hidden");
     };
 
-    if (deleteBtn) {
-      deleteBtn.classList.toggle("hidden", !isEdit);
-      deleteBtn.onclick = async () => {
-        if (!isEdit) return;
-        const resp = await fetch(
-          this.buildApiUrl(`/api/agent/planning/position/${position.id_position}`),
-          { method: "DELETE" }
-        );
-        if (!resp.ok) {
-          const err = await resp.json().catch(() => ({}));
-          if (feedbackEl) {
-            feedbackEl.className = "rounded border px-3 py-2 text-xs bg-red-50 border-red-300 text-red-800";
-            feedbackEl.textContent = err.detail || `Erreur (${resp.status}) lors de la suppression.`;
-            feedbackEl.classList.remove("hidden");
-          }
+    dropdown.querySelector("[data-dd-close]")?.addEventListener("click", () => this.closePlanningDropdown());
+    dropdown.querySelector("[data-dd-cancel]")?.addEventListener("click", () => this.closePlanningDropdown());
+
+    dropdown.querySelector("[data-dd-delete]")?.addEventListener("click", async () => {
+      if (!isEdit) return;
+      try {
+        const { ok, status, data } = await this.apiClient.deletePlanningPosition(position.id_position);
+        if (!ok) {
+          showDdError(data?.detail || `Erreur (${status}) lors de la suppression.`);
           return;
         }
-        closeModal();
+        this.closePlanningDropdown();
         if (this.onPlanningUpdated) await this.onPlanningUpdated();
+      } catch (err) {
+        showDdError(`Erreur réseau : ${err.message}`);
+      }
+    });
+
+    dropdown.querySelector("[data-dd-form]")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const codeType = (dropdown.querySelector("[data-dd-type]")?.value || "PRESENT").toUpperCase();
+      const dateDebut = dropdown.querySelector("[data-dd-start]")?.value || "";
+      const dateFin = dropdown.querySelector("[data-dd-end]")?.value || "";
+      const demiJourneeDebut = (dropdown.querySelector("[data-dd-half-start]")?.value || "MATIN").toUpperCase();
+      const demiJourneeFin = (dropdown.querySelector("[data-dd-half-end]")?.value || "APRES_MIDI").toUpperCase();
+      const intitule = (dropdown.querySelector("[data-dd-intitule]")?.value || "").trim();
+      const emplacement = (dropdown.querySelector("[data-dd-emp]")?.value || "").trim();
+      const motifInput = dropdown.querySelector("[data-dd-motif]");
+      const motif = (motifInput?.value || "").trim();
+
+      if (!dateDebut || !dateFin || dateFin < dateDebut) {
+        showDdError("La date de fin doit être postérieure ou égale à la date de début.");
+        return;
+      }
+
+      if (dateDebut === dateFin && demiJourneeDebut === "APRES_MIDI" && demiJourneeFin === "MATIN") {
+        showDdError("Sur une même journée, la fin ne peut pas être le matin si le début est l'après-midi.");
+        return;
+      }
+
+      if (!motif) {
+        showDdError("Le motif est obligatoire.");
+        motifInput?.focus();
+        return;
+      }
+
+      const dureeJours = this.computeHalfDaysCount(
+        dateDebut,
+        demiJourneeDebut,
+        dateFin,
+        demiJourneeFin
+      );
+
+      const body = {
+        code_type: codeType,
+        date_debut: dateDebut,
+        date_fin: dateFin,
+        demi_journee_debut: demiJourneeDebut,
+        demi_journee_fin: demiJourneeFin,
+        duree_heures: dureeJours,
+        intitule: intitule || null,
+        emplacement: emplacement || null,
+        motif,
       };
-    }
 
-    const closeBtn = document.getElementById("agent-planning-modal-close");
-    const cancelBtn = document.getElementById("agent-pos-cancel");
-    if (closeBtn) closeBtn.onclick = closeModal;
-    if (cancelBtn) cancelBtn.onclick = closeModal;
+      try {
+        const { ok, status, data } = isEdit
+          ? await this.apiClient.updatePlanningPosition(position.id_position, body)
+          : await this.apiClient.createPlanningPosition(body);
 
-    if (form) {
-      form.onsubmit = async (ev) => {
-        ev.preventDefault();
-        const codeType = (typeSelect?.value || "PRESENT").toUpperCase();
-        const dateDebut = startInput?.value || "";
-        const dateFin = endInput?.value || "";
-        const demiJourneeDebut = (halfStartSelect?.value || "MATIN").toUpperCase();
-        const demiJourneeFin = (halfEndSelect?.value || "APRES_MIDI").toUpperCase();
-        const intitule = (intituleInput?.value || "").trim();
-        const emplacement = (empInput?.value || "").trim();
-        const motif = (motifInput?.value || "").trim();
-
-        if (!dateDebut || !dateFin || dateFin < dateDebut) {
-          if (feedbackEl) {
-            feedbackEl.className = "rounded border px-3 py-2 text-xs bg-red-50 border-red-300 text-red-800";
-            feedbackEl.textContent = "La date de fin doit être postérieure ou égale à la date de début.";
-            feedbackEl.classList.remove("hidden");
-          }
+        if (!ok) {
+          showDdError(
+            typeof data?.detail === "string"
+              ? data.detail
+              : `Erreur (${status}) lors de l'enregistrement.`
+          );
           return;
         }
 
-        if (dateDebut === dateFin && demiJourneeDebut === "APRES_MIDI" && demiJourneeFin === "MATIN") {
-          if (feedbackEl) {
-            feedbackEl.className = "rounded border px-3 py-2 text-xs bg-red-50 border-red-300 text-red-800";
-            feedbackEl.textContent = "Sur une même journée, la fin ne peut pas être le matin si le début est l'après-midi.";
-            feedbackEl.classList.remove("hidden");
-          }
-          return;
-        }
-
-        if (!motif) {
-          if (feedbackEl) {
-            feedbackEl.className = "rounded border px-3 py-2 text-xs bg-red-50 border-red-300 text-red-800";
-            feedbackEl.textContent = "Le motif est obligatoire.";
-            feedbackEl.classList.remove("hidden");
-          }
-          motifInput?.focus();
-          return;
-        }
-
-        const dureeJours = this.computeHalfDaysCount(
-          dateDebut,
-          demiJourneeDebut,
-          dateFin,
-          demiJourneeFin
-        );
-
-        const url = isEdit
-          ? this.buildApiUrl(`/api/agent/planning/position/${position.id_position}`)
-          : this.buildApiUrl("/api/agent/planning/position");
-        const method = isEdit ? "PATCH" : "POST";
-
-        const body = {
-          code_type: codeType,
-          date_debut: dateDebut,
-          date_fin: dateFin,
-          demi_journee_debut: demiJourneeDebut,
-          demi_journee_fin: demiJourneeFin,
-          duree_heures: dureeJours,
-          intitule: intitule || null,
-          emplacement: emplacement || null,
-          motif,
-        };
-
-        const resp = await fetch(url, {
-          method,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          if (feedbackEl) {
-            feedbackEl.className = "rounded border px-3 py-2 text-xs bg-red-50 border-red-300 text-red-800";
-            feedbackEl.textContent =
-              typeof data.detail === "string"
-                ? data.detail
-                : `Erreur (${resp.status}) lors de l'enregistrement.`;
-            feedbackEl.classList.remove("hidden");
-          }
-          return;
-        }
-
-        closeModal();
+        this.closePlanningDropdown();
         if (this.onPlanningUpdated) {
           await this.onPlanningUpdated();
         }
-      };
-    }
+      } catch (err) {
+        showDdError(`Erreur réseau : ${err.message}`);
+      }
+    });
 
-    modal.classList.remove("hidden");
-    modal.classList.add("flex");
+    setTimeout(() => {
+      this._outsideClickHandler = (e) => {
+        if (this.activeDropdown && !this.activeDropdown.contains(e.target)) {
+          this.closePlanningDropdown();
+        }
+      };
+      this._keydownHandler = (e) => {
+        if (e.key === "Escape") {
+          this.closePlanningDropdown();
+        }
+      };
+      document.addEventListener("mousedown", this._outsideClickHandler);
+      document.addEventListener("keydown", this._keydownHandler);
+    }, 0);
   }
 
   renderAllLegends(typesPositions) {
@@ -449,6 +475,7 @@ export class MonthCalendarView {
   }
 
   renderAllCalendars(yearMonth, planning) {
+    this.closePlanningDropdown();
     this.removeLogoutNavItems();
 
     const [y, m] = yearMonth.split("-").map(Number);
@@ -484,18 +511,69 @@ export class MonthCalendarView {
       ...document.querySelectorAll(".tile-calendar-grid"),
     ].filter(Boolean);
 
-    const buildTooltip = (pos, halfLabel) => {
-      if (!pos) return `${halfLabel} : Cliquer pour définir une position`;
-      const intitule = (pos.intitule || "").trim();
-      const lieu = (pos.emplacement || "").trim();
-      const posLabel = pos.libelle || pos.code_type || "";
-      const motif = this.normalizeInitialMotif(pos.motif);
-      const parts = [`${halfLabel} — ${posLabel}`];
-      if (intitule) parts.push(`Intitulé : ${intitule}`);
-      if (lieu) parts.push(`Lieu : ${lieu}`);
-      if (motif) parts.push(`Motif : ${motif}`);
+    const buildTooltip = (pos, halfLabel, excepList = []) => {
+      const parts = [];
+      if (pos) {
+        const intitule = (pos.intitule || "").trim();
+        const lieu = (pos.emplacement || "").trim();
+        const posLabel = pos.libelle || pos.code_type || "";
+        const motif = this.normalizeInitialMotif(pos.motif);
+        parts.push(`${halfLabel} — ${posLabel}`);
+        if (intitule) parts.push(`Intitulé : ${intitule}`);
+        if (lieu) parts.push(`Lieu : ${lieu}`);
+        if (motif) parts.push(`Motif : ${motif}`);
+      } else {
+        parts.push(`${halfLabel} : Cliquer pour définir une position`);
+      }
+
+      for (const ex of excepList) {
+        const exLabel = (ex.intitule || "").trim() || ex.libelle || ex.type_libelle || "Abs. excep.";
+        const slot = this.extractSlotFromMotif(ex.motif);
+        const exMotif = this.normalizeInitialMotif(ex.motif);
+        parts.push(`Absence excep. : ${exLabel}${slot ? ` [${slot}]` : ""}${exMotif ? ` — ${exMotif}` : ""}`);
+      }
+
       parts.push("(Cliquer pour modifier)");
       return parts.join(" • ");
+    };
+
+    const getExcepBadgeHtml = (excepList) => {
+      if (!excepList.length) return "";
+      return excepList
+        .map((ex) => {
+          const slot = this.extractSlotFromMotif(ex.motif);
+          const text = slot ? `Excep ${slot}` : "Abs. excep.";
+          const color = ex.couleur_hex || "#e11d48";
+          return `
+            <span
+              data-excep-id="${escapeHtml(ex.id_position ?? "")}"
+              class="inline-flex items-center px-1 rounded text-[8px] font-semibold leading-tight shrink-0 border cursor-pointer hover:brightness-95"
+              style="background-color: ${color}26; border-color: ${color}; color: ${color};"
+            >
+              ${escapeHtml(text)}
+            </span>
+          `;
+        })
+        .join("");
+    };
+
+    const attachExcepBadgeListeners = (containerEl, dayIso, halfDay, excepList) => {
+      if (!excepList.length) return;
+      containerEl.querySelectorAll("[data-excep-id]").forEach((badgeEl) => {
+        badgeEl.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const exId = badgeEl.getAttribute("data-excep-id");
+          const targetEx =
+            excepList.find((item) => String(item.id_position ?? "") === String(exId)) ||
+            excepList[excepList.length - 1];
+          this.openPlanningModal({
+            dayIso,
+            halfDay,
+            position: targetEx,
+            anchorEl: badgeEl,
+          });
+        });
+      });
     };
 
     for (const grid of grids) {
@@ -510,15 +588,29 @@ export class MonthCalendarView {
       for (let day = 1; day <= lastDay.getDate(); day++) {
         const iso = `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 
-        const matinMatches = visiblePlanning.filter((p) =>
-          this.positionCoversHalfDay(p, iso, "MATIN")
+        const matinNormal = visiblePlanning.filter(
+          (p) => !this.isExceptionalType(p) && this.positionCoversHalfDay(p, iso, "MATIN")
         );
-        const apremMatches = visiblePlanning.filter((p) =>
-          this.positionCoversHalfDay(p, iso, "APRES_MIDI")
+        const apremNormal = visiblePlanning.filter(
+          (p) => !this.isExceptionalType(p) && this.positionCoversHalfDay(p, iso, "APRES_MIDI")
         );
 
-        const matinPos = matinMatches[matinMatches.length - 1] || null;
-        const apremPos = apremMatches[apremMatches.length - 1] || null;
+        const matinExcep = visiblePlanning.filter(
+          (p) => this.isExceptionalType(p) && this.positionCoversHalfDay(p, iso, "MATIN")
+        );
+        const apremExcep = visiblePlanning.filter(
+          (p) => this.isExceptionalType(p) && this.positionCoversHalfDay(p, iso, "APRES_MIDI")
+        );
+
+        const matinPos = matinNormal[matinNormal.length - 1] || null;
+        const apremPos = apremNormal[apremNormal.length - 1] || null;
+
+        const allDayExcep = [];
+        for (const ex of [...matinExcep, ...apremExcep]) {
+          if (!allDayExcep.some((item) => item.id_position && item.id_position === ex.id_position)) {
+            allDayExcep.push(ex);
+          }
+        }
 
         const cell = document.createElement("div");
         cell.className =
@@ -543,61 +635,100 @@ export class MonthCalendarView {
           );
           cell.style.backgroundColor = `${matinPos.couleur_hex}20`;
           cell.style.borderColor = matinPos.couleur_hex;
-          cell.title = buildTooltip(matinPos, "Journée");
+          cell.title = buildTooltip(matinPos, "Journée", allDayExcep);
           cell.innerHTML = `
-            <span class="font-semibold text-xs">${day}</span>
+            <div class="flex items-center justify-between gap-1 min-w-0">
+              <span class="font-semibold text-xs shrink-0">${day}</span>
+              <div class="flex items-center gap-0.5 min-w-0 overflow-hidden">
+                ${getExcepBadgeHtml(allDayExcep)}
+              </div>
+            </div>
             <span class="truncate text-[10px]" style="color: ${matinPos.couleur_hex}">
               ${escapeHtml(displayLabel)}
             </span>
           `;
-          cell.addEventListener("click", () => {
-            this.openPlanningModal({ dayIso: iso, position: matinPos });
+          attachExcepBadgeListeners(cell, iso, null, allDayExcep);
+          cell.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            this.openPlanningModal({ dayIso: iso, position: matinPos, anchorEl: cell });
           });
         } else {
           const matinSlot = document.createElement("div");
           matinSlot.className =
-            "flex-1 px-1.5 py-0.5 flex items-center justify-between gap-1 border-b border-slate-200/80 cursor-pointer hover:brightness-95 transition";
-          matinSlot.title = buildTooltip(matinPos, "Matin");
+            "flex-1 px-1.5 py-0.5 flex items-center justify-between gap-1 border-b border-slate-200/80 cursor-pointer hover:brightness-95 transition min-w-0";
+          matinSlot.title = buildTooltip(matinPos, "Matin", matinExcep);
 
           if (matinPos) {
             const label =
               (matinPos.intitule || "").trim() || matinPos.libelle || matinPos.code_type || "";
             matinSlot.style.backgroundColor = `${matinPos.couleur_hex}22`;
             matinSlot.innerHTML = `
-              <span class="font-semibold text-[11px] shrink-0">${day}</span>
-              <span class="truncate text-[9px] font-medium" style="color: ${matinPos.couleur_hex}">
-                AM · ${escapeHtml(label)}
-              </span>
+              <div class="flex items-center gap-1 min-w-0 overflow-hidden">
+                <span class="font-semibold text-[11px] shrink-0">${day}</span>
+                <span class="truncate text-[9px] font-medium" style="color: ${matinPos.couleur_hex}">
+                  AM · ${escapeHtml(label)}
+                </span>
+              </div>
+              <div class="flex items-center gap-0.5 shrink-0">
+                ${getExcepBadgeHtml(matinExcep)}
+              </div>
             `;
           } else {
             matinSlot.innerHTML = `
-              <span class="font-semibold text-[11px] shrink-0">${day}</span>
-              <span class="text-[9px] text-slate-400">Matin</span>
+              <div class="flex items-center gap-1 min-w-0 overflow-hidden">
+                <span class="font-semibold text-[11px] shrink-0">${day}</span>
+                <span class="text-[9px] text-slate-400 truncate">Matin</span>
+              </div>
+              <div class="flex items-center gap-0.5 shrink-0">
+                ${getExcepBadgeHtml(matinExcep)}
+              </div>
             `;
           }
-          matinSlot.addEventListener("click", () => {
-            this.openPlanningModal({ dayIso: iso, halfDay: "MATIN", position: matinPos });
+          attachExcepBadgeListeners(matinSlot, iso, "MATIN", matinExcep);
+          matinSlot.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            this.openPlanningModal({
+              dayIso: iso,
+              halfDay: "MATIN",
+              position: matinPos,
+              anchorEl: matinSlot,
+            });
           });
 
           const apremSlot = document.createElement("div");
           apremSlot.className =
-            "flex-1 px-1.5 py-0.5 flex items-center justify-end gap-1 cursor-pointer hover:brightness-95 transition";
-          apremSlot.title = buildTooltip(apremPos, "Après-midi");
+            "flex-1 px-1.5 py-0.5 flex items-center justify-between gap-1 cursor-pointer hover:brightness-95 transition min-w-0";
+          apremSlot.title = buildTooltip(apremPos, "Après-midi", apremExcep);
 
           if (apremPos) {
             const label =
               (apremPos.intitule || "").trim() || apremPos.libelle || apremPos.code_type || "";
             apremSlot.style.backgroundColor = `${apremPos.couleur_hex}22`;
             apremSlot.innerHTML = `
-              <span class="truncate text-[9px] font-medium" style="color: ${apremPos.couleur_hex}">
+              <div class="flex items-center gap-0.5 min-w-0 overflow-hidden">
+                ${getExcepBadgeHtml(apremExcep)}
+              </div>
+              <span class="truncate text-[9px] font-medium text-right" style="color: ${apremPos.couleur_hex}">
                 PM · ${escapeHtml(label)}
               </span>
             `;
           } else {
-            apremSlot.innerHTML = `<span class="text-[9px] text-slate-400">Après-midi</span>`;
+            apremSlot.innerHTML = `
+              <div class="flex items-center gap-0.5 min-w-0 overflow-hidden">
+                ${getExcepBadgeHtml(apremExcep)}
+              </div>
+              <span class="text-[9px] text-slate-400 shrink-0">Après-midi</span>
+            `;
           }
-          apremSlot.addEventListener("click", () => {
-            this.openPlanningModal({ dayIso: iso, halfDay: "APRES_MIDI", position: apremPos });
+          attachExcepBadgeListeners(apremSlot, iso, "APRES_MIDI", apremExcep);
+          apremSlot.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            this.openPlanningModal({
+              dayIso: iso,
+              halfDay: "APRES_MIDI",
+              position: apremPos,
+              anchorEl: apremSlot,
+            });
           });
 
           cell.append(matinSlot, apremSlot);
@@ -700,6 +831,7 @@ export class MonthCalendarView {
     const bInput = modal.querySelector("#input-rgb-b");
     const hexInput = modal.querySelector("#input-color-hex");
     const okBtn = modal.querySelector("#btn-color-ok");
+    const resetBtn = modal.querySelector("#btn-color-reset");
     const cancelBtn = modal.querySelector("#btn-color-cancel");
     const closeBtn = modal.querySelector("#btn-color-modal-close");
 
@@ -787,7 +919,8 @@ export class MonthCalendarView {
     let activeType = null;
     let activeSwatchEl = null;
     let activeSquareEl = null;
-    let state = { h: 0, s: 0, v: 0, hex: "#000000" };
+    const state = modal._colorPickerState || { h: 0, s: 0, v: 0, hex: "#000000" };
+    modal._colorPickerState = state;
 
     const syncUiFromState = (updateInputs = true) => {
       const rgb = hsv255ToRgb(state);
@@ -832,7 +965,7 @@ export class MonthCalendarView {
         ? (clean.startsWith("#") ? clean : `#${clean}`).toUpperCase()
         : "#000000";
       const rgb = hexToRgb(normalized);
-      state = { ...rgbToHsv255(rgb), hex: normalized };
+      Object.assign(state, rgbToHsv255(rgb), { hex: normalized });
       syncUiFromState(true);
     };
 
@@ -873,6 +1006,7 @@ export class MonthCalendarView {
         modalTitle.textContent = `Couleur — ${tp.libelle || tp.code_type}`;
       }
       renderPaletteGrids();
+      resetBtn?.classList.toggle("hidden", !tp.couleur_personnalisee);
       setFromHex((tp.couleur_hex || "#2563EB").toUpperCase());
       modal.classList.remove("hidden");
       modal.classList.add("flex");
@@ -931,7 +1065,7 @@ export class MonthCalendarView {
             g: clamp(Number(gInput.value) || 0, 0, 255),
             b: clamp(Number(bInput.value) || 0, 0, 255),
           };
-          state = { ...rgbToHsv255(rgb), hex: rgbToHex(rgb) };
+          Object.assign(state, rgbToHsv255(rgb), { hex: rgbToHex(rgb) });
           syncUiFromState(false);
           hInput.value = String(state.h);
           sInput.value = String(state.s);
@@ -977,14 +1111,9 @@ export class MonthCalendarView {
       okBtn.onclick = async () => {
         if (!activeType) return;
 
-        const url = this.buildApiUrl("/api/agent/settings/colors");
-        const resp = await fetch(url, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id_type_position: activeType.id_type_position,
-            couleur_hex: state.hex,
-          }),
+        const resp = await this.apiClient.updateColor({
+          id_type_position: activeType.id_type_position,
+          couleur_hex: state.hex,
         });
 
         if (!resp.ok) {
@@ -994,15 +1123,47 @@ export class MonthCalendarView {
           return;
         }
 
+        const result = await resp.json().catch(() => ({}));
         const savedType = activeType;
-        savedType.couleur_hex = state.hex;
-        if (activeSquareEl) activeSquareEl.style.backgroundColor = state.hex;
-        if (activeSwatchEl) activeSwatchEl.style.backgroundColor = state.hex;
+        const savedColor = result.couleur_hex || state.hex;
+        savedType.couleur_hex = savedColor;
+        savedType.couleur_personnalisee = true;
+        if (activeSquareEl) activeSquareEl.style.backgroundColor = savedColor;
+        if (activeSwatchEl) activeSwatchEl.style.backgroundColor = savedColor;
 
         closeModal();
 
         if (typeof onColorUpdated === "function") {
-          onColorUpdated(savedType.id_type_position, savedType.code_type, state.hex);
+          onColorUpdated(savedType.id_type_position, savedType.code_type, savedColor, true);
+        }
+      };
+    }
+
+    if (resetBtn) {
+      resetBtn.onclick = async () => {
+        if (!activeType) return;
+
+        const resp = await this.apiClient.resetColor(activeType.id_type_position);
+
+        if (!resp.ok) {
+          const errText = await resp.text();
+          console.error("Erreur réinitialisation couleur:", resp.status, errText);
+          if (feedbackEl) feedbackEl.textContent = `Erreur (${resp.status}) : ${errText}`;
+          return;
+        }
+
+        const result = await resp.json().catch(() => ({}));
+        const savedType = activeType;
+        const defaultColor = result.couleur_hex;
+        savedType.couleur_hex = defaultColor;
+        savedType.couleur_personnalisee = false;
+        if (activeSquareEl) activeSquareEl.style.backgroundColor = defaultColor;
+        if (activeSwatchEl) activeSwatchEl.style.backgroundColor = defaultColor;
+
+        closeModal();
+
+        if (typeof onColorUpdated === "function") {
+          onColorUpdated(savedType.id_type_position, savedType.code_type, defaultColor, false);
         }
       };
     }
