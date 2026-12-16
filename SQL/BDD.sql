@@ -1,6 +1,8 @@
 PRAGMA foreign_keys = ON;
 
--- 1. GESTION DES RÔLES, GRADES ET SERVICES
+DROP TABLE IF EXISTS lieux_autorises;
+
+-- 1. GESTION DES RÔLES ET SERVICES
 CREATE TABLE IF NOT EXISTS roles (
     id_role INTEGER PRIMARY KEY AUTOINCREMENT,
     code_role TEXT NOT NULL UNIQUE, -- 'AGENT', 'MANAGER', 'SECRETARIAT', 'ADMIN'
@@ -10,41 +12,6 @@ CREATE TABLE IF NOT EXISTS roles (
     acces_admin BOOLEAN DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS grades (
-    id_grade INTEGER PRIMARY KEY AUTOINCREMENT,
-    code_grade TEXT NOT NULL UNIQUE,
-    libelle TEXT NOT NULL,
-    categorie TEXT NOT NULL, -- 'MDR', 'SOUS_OFFICIER', 'OFFICIER', 'CIVIL'
-    ordre_hierarchique INTEGER NOT NULL DEFAULT 0
-);
-
-INSERT OR IGNORE INTO grades (code_grade, libelle, categorie, ordre_hierarchique) VALUES
-    -- Militaires du rang
-    ('SAP', 'Sapeur', 'MDR', 10),
-    ('CPL', 'Caporal', 'MDR', 20),
-    ('CCH', 'Caporal-chef', 'MDR', 30),
-
-    -- Sous-officiers
-    ('SGT', 'Sergent', 'SOUS_OFFICIER', 40),
-    ('SCH', 'Sergent-chef', 'SOUS_OFFICIER', 50),
-    ('ADJ', 'Adjudant', 'SOUS_OFFICIER', 60),
-    ('ADC', 'Adjudant-chef', 'SOUS_OFFICIER', 70),
-    ('MAJ', 'Major', 'SOUS_OFFICIER', 80),
-
-    -- Officiers
-    ('ASP', 'Aspirant', 'OFFICIER', 90),
-    ('SLT', 'Sous-lieutenant', 'OFFICIER', 100),
-    ('LTN', 'Lieutenant', 'OFFICIER', 110),
-    ('CNE', 'Capitaine', 'OFFICIER', 120),
-    ('CDT', 'Commandant', 'OFFICIER', 130),
-    ('LCL', 'Lieutenant-colonel', 'OFFICIER', 140),
-    ('COL', 'Colonel', 'OFFICIER', 150),
-    ('GBR', 'Général de brigade', 'OFFICIER', 160),
-
-    -- Personnel civil (hors hiérarchie militaire)
-    ('CIVIL', 'Personnel civil', 'CIVIL', 0);
-
-
 CREATE TABLE IF NOT EXISTS services (
     id_service INTEGER PRIMARY KEY AUTOINCREMENT,
     nom_service TEXT NOT NULL UNIQUE,
@@ -52,6 +19,25 @@ CREATE TABLE IF NOT EXISTS services (
     id_service_parent INTEGER,
     FOREIGN KEY (id_service_parent) REFERENCES services(id_service) ON DELETE SET NULL
 );
+
+CREATE TABLE IF NOT EXISTS grades (
+    id_grade INTEGER PRIMARY KEY AUTOINCREMENT,
+    code_grade TEXT NOT NULL UNIQUE,
+    libelle TEXT NOT NULL,
+    categorie TEXT NOT NULL,
+    ordre_hierarchique INTEGER NOT NULL DEFAULT 0
+);
+
+INSERT OR IGNORE INTO grades (code_grade, libelle, categorie, ordre_hierarchique) VALUES
+    ('SAP', 'Sapeur', 'MDR', 10), ('CPL', 'Caporal', 'MDR', 20),
+    ('CCH', 'Caporal-chef', 'MDR', 30), ('SGT', 'Sergent', 'SOUS_OFFICIER', 40),
+    ('SCH', 'Sergent-chef', 'SOUS_OFFICIER', 50), ('ADJ', 'Adjudant', 'SOUS_OFFICIER', 60),
+    ('ADC', 'Adjudant-chef', 'SOUS_OFFICIER', 70), ('MAJ', 'Major', 'SOUS_OFFICIER', 80),
+    ('ASP', 'Aspirant', 'OFFICIER', 90), ('SLT', 'Sous-lieutenant', 'OFFICIER', 100),
+    ('LTN', 'Lieutenant', 'OFFICIER', 110), ('CNE', 'Capitaine', 'OFFICIER', 120),
+    ('CBA', 'Chef de bataillon', 'OFFICIER', 125), ('CDT', 'Commandant', 'OFFICIER', 130), ('LCL', 'Lieutenant-colonel', 'OFFICIER', 140),
+    ('COL', 'Colonel', 'OFFICIER', 150), ('GBR', 'Général de brigade', 'OFFICIER', 160),
+    ('CIVIL', 'Personnel civil', 'CIVIL', 0);
 
 -- 2. GESTION DES AGENTS & HIÉRARCHIE (Import manuel annuel des effectifs, sans SI)
 CREATE TABLE IF NOT EXISTS agents (
@@ -61,13 +47,12 @@ CREATE TABLE IF NOT EXISTS agents (
     nom TEXT NOT NULL,
     prenom TEXT NOT NULL,
     email TEXT, -- Notifications Outlook
-    id_grade INTEGER,
+    id_grade INTEGER REFERENCES grades(id_grade) ON DELETE SET NULL,
     id_role INTEGER NOT NULL,
     id_service INTEGER,
     id_responsable_n1 INTEGER, -- Pointe vers le N+1 (le N+2 est le N+1 du N+1)
     actif BOOLEAN DEFAULT 1,
     date_import DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (id_grade) REFERENCES grades(id_grade) ON DELETE SET NULL,
     FOREIGN KEY (id_role) REFERENCES roles(id_role),
     FOREIGN KEY (id_service) REFERENCES services(id_service) ON DELETE SET NULL,
     FOREIGN KEY (id_responsable_n1) REFERENCES agents(id_agent) ON DELETE SET NULL
@@ -110,7 +95,7 @@ CREATE TABLE IF NOT EXISTS workflow_etapes (
 -- 5. TYPES DE POSITIONS / MISSIONS & RÈGLES DE RESTAURATION COLLECTIVE
 CREATE TABLE IF NOT EXISTS types_positions (
     id_type_position INTEGER PRIMARY KEY AUTOINCREMENT,
-    code_type TEXT NOT NULL UNIQUE, -- 'MISSION', 'STAGE', 'CONGE', 'ABSENCE', 'ABS_EXCEP', 'PRESENT'
+    code_type TEXT NOT NULL UNIQUE, -- 'MISSION', 'STAGE', 'ABS_EXCEP', 'PRESENT'
     libelle TEXT NOT NULL,
     categorie TEXT NOT NULL, -- 'PRESENCE', 'ABSENCE_EXCEPTIONNELLE', 'ACTIVITE_EXT', 'AUTRE'
     couleur_hex TEXT DEFAULT '#000091', -- Code couleur pour l'affichage du planning
@@ -120,16 +105,6 @@ CREATE TABLE IF NOT EXISTS types_positions (
     actif BOOLEAN DEFAULT 1,
     FOREIGN KEY (id_workflow_defaut) REFERENCES workflows(id_workflow) ON DELETE SET NULL
 );
-
-INSERT OR IGNORE INTO types_positions (
-    code_type, libelle, categorie, couleur_hex, compte_rationnaire, necessite_validation, id_workflow_defaut, actif
-) VALUES
-    ('PRESENT', 'Présent au poste', 'PRESENCE', '#15803d', 1, 0, NULL, 1),
-    ('MISSION', 'Mission extérieure', 'ACTIVITE_EXT', '#0369a1', 0, 0, NULL, 1),
-    ('STAGE', 'Stage', 'ACTIVITE_EXT', '#7e22ce', 0, 0, NULL, 1),
-    ('CONGE', 'Congé', 'AUTRE', '#d97706', 0, 1, NULL, 1),
-    ('ABSENCE', 'Absence', 'AUTRE', '#dc2626', 0, 1, NULL, 1),
-    ('ABS_EXCEP', 'Absence exceptionnelle', 'ABSENCE_EXCEPTIONNELLE', '#e1000f', 0, 1, NULL, 1);
 
 -- Préférences personnelles des couleurs de planning (surcharge des couleurs par défaut)
 CREATE TABLE IF NOT EXISTS preferences_couleurs_agent (
@@ -203,6 +178,9 @@ CREATE TABLE IF NOT EXISTS parametres_application (
     description TEXT
 );
 
+INSERT OR IGNORE INTO parametres_application (cle_parametre, valeur_parametre, type_donnee, description)
+VALUES ('max_heures_abs_excep_jour', '8', 'FLOAT', 'Limite journalière des absences exceptionnelles (heures)');
+
 -- 10. HISTORISATION GLOBALE (Journal d'audit)
 CREATE TABLE IF NOT EXISTS historique_audit (
     id_historique INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -258,23 +236,7 @@ CREATE TABLE IF NOT EXISTS active_edit_locks (
 CREATE INDEX IF NOT EXISTS idx_active_edit_locks_expiration
     ON active_edit_locks(expires_at);
 
--- 12. LIEUX AUTORISÉS ET EXCLUSIONS DE RESTAURATION COLLECTIVE
-CREATE TABLE IF NOT EXISTS lieux_autorises (
-    id_lieu INTEGER PRIMARY KEY AUTOINCREMENT,
-    libelle TEXT NOT NULL UNIQUE CHECK (length(trim(libelle)) > 0),
-    actif INTEGER NOT NULL DEFAULT 1 CHECK (actif IN (0, 1))
-);
-
-INSERT OR IGNORE INTO lieux_autorises (libelle, actif) VALUES
-    ('Angers (49000)', 1),
-    ('Tours (37000)', 1),
-    ('Le Mans (72000)', 1),
-    ('Nantes (44000)', 1),
-    ('Saumur (49400)', 1);
-
-CREATE INDEX IF NOT EXISTS idx_lieux_autorises_actif
-    ON lieux_autorises(actif);
-
+-- 12. EXCLUSIONS DE RESTAURATION COLLECTIVE
 CREATE TABLE IF NOT EXISTS repas_exclusions (
     id_exclusion INTEGER PRIMARY KEY AUTOINCREMENT,
     id_agent INTEGER NOT NULL,
@@ -286,4 +248,4 @@ CREATE TABLE IF NOT EXISTS repas_exclusions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_repas_exclusions_date
-    ON repas_exclusions(date_jour, id_agent);
+    ON repas_exclusions(date_jour, id_agent);F

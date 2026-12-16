@@ -1,21 +1,8 @@
-import { formatDateFr } from "./agent-calendar.js?v=12";
+import { formatDateFr } from "./agent-calendar.js";
 
 export class PositionsTableView {
   constructor(tbodyId = "positions-tbody") {
     this.tbodyId = tbodyId;
-  }
-
-  isExceptionalAbsence(pos) {
-    const raw = `${pos?.code_type || ""} ${pos?.categorie || ""} ${pos?.type_libelle || ""} ${pos?.libelle || ""}`
-      .toUpperCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "");
-
-    return (
-      String(pos?.code_type || "").toUpperCase() === "ABS_EXCEPTIONNELLE" ||
-      raw.includes("ABS_EXCEPTIONNELLE") ||
-      raw.includes("EXCEPTIONNEL")
-    );
   }
 
   parseSlotAndMotif(motifText) {
@@ -44,32 +31,42 @@ export class PositionsTableView {
     };
   }
 
+  isExceptionalAbsence(pos) {
+    const raw = `${pos?.code_type || ""} ${pos?.categorie || ""} ${pos?.type_libelle || ""} ${pos?.libelle || ""}`
+      .toUpperCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    return (
+      String(pos?.code_type || "").toUpperCase() === "ABS_EXCEPTIONNELLE" ||
+      raw.includes("ABS_EXCEPTIONNELLE") ||
+      raw.includes("EXCEPTIONNEL")
+    );
+  }
+
   render(positions) {
     const tbody = document.getElementById(this.tbodyId);
     if (!tbody) return;
 
-    const filtered = (positions || []).filter((pos) => this.isExceptionalAbsence(pos));
-
     tbody.replaceChildren();
+    const filtered = (positions || []).filter((pos) => this.isExceptionalAbsence(pos));
     if (!filtered.length) {
-      const emptyTr = document.createElement("tr");
-      const emptyTd = document.createElement("td");
-      emptyTd.colSpan = 6;
-      emptyTd.className = "py-3 px-3 text-marianne-muted text-xs";
-      emptyTd.textContent = "Aucune demande d'absence exceptionnelle enregistrée.";
-      emptyTr.appendChild(emptyTd);
-      tbody.appendChild(emptyTr);
+      const emptyRow = document.createElement("tr");
+      const emptyCell = document.createElement("td");
+      emptyCell.colSpan = 6;
+      emptyCell.className = "py-3 px-3 text-marianne-muted text-xs";
+      emptyCell.textContent = "Aucune demande d'absence exceptionnelle enregistrée.";
+      emptyRow.appendChild(emptyCell);
+      tbody.appendChild(emptyRow);
       return;
     }
 
     for (const pos of filtered) {
       const { slotLabel, durationLabel, cleanMotif } = this.parseSlotAndMotif(pos.motif);
-      const typeLabel = pos.type_libelle || pos.libelle || pos.code_type || "Absence exceptionnelle";
       const tr = document.createElement("tr");
 
       const typeCell = document.createElement("td");
       typeCell.className = "py-2 px-3 font-medium";
-      typeCell.textContent = String(typeLabel);
+      typeCell.textContent = String(pos.type_libelle || pos.libelle || pos.code_type || "Absence exceptionnelle");
 
       const dateCell = document.createElement("td");
       dateCell.className = "py-2 px-3 font-mono text-xs";

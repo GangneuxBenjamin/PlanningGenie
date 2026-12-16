@@ -199,7 +199,7 @@
                 id="btn-export-csv"
                 class="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold cursor-pointer"
               >
-                Exporter Plannings (CSV)
+                Exporter Agents (CSV)
               </button>
             </div>
           </div>
@@ -209,6 +209,7 @@
               <thead>
                 <tr class="border-b border-slate-200 text-slate-500">
                   <th class="py-2 pr-3 font-semibold">Session Windows</th>
+                  <th class="py-2 pr-3 font-semibold">Grade</th>
                   <th class="py-2 pr-3 font-semibold">Nom / Prénom</th>
                   <th class="py-2 pr-3 font-semibold">Section</th>
                   <th class="py-2 pr-3 font-semibold">Rôle Applicatif</th>
@@ -218,7 +219,7 @@
               </thead>
               <tbody id="admin-users-tbody" class="divide-y divide-slate-100">
                 <tr>
-                  <td colspan="6" class="py-4 text-center text-slate-400">Chargement...</td>
+                  <td colspan="7" class="py-4 text-center text-slate-400">Chargement...</td>
                 </tr>
               </tbody>
             </table>
@@ -300,14 +301,14 @@
 
             <div>
               <span class="block text-[11px] font-semibold text-slate-600 mb-1">
-                Rattachement Hiérarchique :
+                Sections &amp; Rattachement :
               </span>
               <button
                 type="button"
                 id="btn-manage-services"
                 class="w-full py-1.5 px-3 rounded bg-marianne-blue hover:bg-blue-900 text-white text-xs font-semibold cursor-pointer"
               >
-                Gérer l'arborescence des services
+                Créer / Modifier une section
               </button>
             </div>
           </div>
@@ -403,6 +404,31 @@
                 <span>Alerte quota d'absence équipe &gt; 30%</span>
               </label>
 
+              <div class="pt-2 border-t border-slate-100 space-y-1.5">
+                <label for="admin-max-abs-excep-heures" class="block font-semibold text-slate-700">
+                  Durée max / jour — Absence exceptionnelle (heures) :
+                </label>
+                <div class="flex items-center gap-2">
+                  <input
+                    id="admin-max-abs-excep-heures"
+                    type="number"
+                    min="0.5"
+                    max="24"
+                    step="0.5"
+                    value="8"
+                    class="w-24 rounded border border-marianne-border bg-white px-2 py-1 text-xs text-slate-800"
+                  />
+                  <button
+                    type="button"
+                    id="btn-save-abs-excep-hours"
+                    class="px-3 py-1 rounded bg-marianne-blue hover:bg-blue-900 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Enregistrer
+                  </button>
+                </div>
+                <p id="admin-abs-excep-feedback" class="text-[11px] font-medium min-h-[1rem]"></p>
+              </div>
+
               <div class="pt-1">
                 <button
                   type="button"
@@ -488,51 +514,328 @@
     </main>
   </div>
 
-  <!-- Modale : Éditer rôle -->
-  <div id="admin-role-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
-    <div class="bg-white rounded-lg border border-marianne-border shadow-xl w-full max-w-md p-5 space-y-4">
+  <!-- Modale : Modifier un agent (Identité, Grade, Rôle, Section, N+1, Actif) -->
+  <div id="admin-agent-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-lg border border-marianne-border shadow-xl w-full max-w-lg p-5 space-y-4">
       <div class="flex items-center justify-between border-b border-slate-200 pb-2.5">
-        <h4 class="text-sm font-bold text-marianne-blue">Éditer le rôle applicatif</h4>
-        <button type="button" id="admin-role-close" class="text-slate-400 hover:text-slate-700 text-sm font-bold cursor-pointer">
+        <h4 class="text-sm font-bold text-marianne-blue">Modifier l'agent (Identité, Grade &amp; Affectation)</h4>
+        <button type="button" id="admin-agent-close" class="text-slate-400 hover:text-slate-700 text-sm font-bold cursor-pointer">
           ✕
         </button>
       </div>
 
       <div class="space-y-3 text-xs">
         <div>
-          <p class="text-slate-500">Utilisateur sélectionné</p>
-          <p id="admin-role-target-name" class="font-bold text-slate-800 text-sm">—</p>
+          <p class="text-slate-500">Agent sélectionné</p>
+          <p id="admin-agent-target-name" class="font-bold text-slate-800 text-sm">—</p>
         </div>
 
-        <div>
-          <label for="admin-role-select" class="block font-semibold text-slate-700 mb-1">
-            Nouveau rôle
-          </label>
-          <select id="admin-role-select" class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5">
-            <option value="AGENT">Agent</option>
-            <option value="MANAGER">Responsable N+1</option>
-            <option value="SECRETARIAT">Secrétariat</option>
-            <option value="ADMIN">Administrateur Système</option>
-          </select>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="admin-agent-nom-input" class="block font-semibold text-slate-700 mb-1">
+              Nom
+            </label>
+            <input
+              id="admin-agent-nom-input"
+              type="text"
+              class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5"
+            />
+          </div>
+
+          <div>
+            <label for="admin-agent-prenom-input" class="block font-semibold text-slate-700 mb-1">
+              Prénom
+            </label>
+            <input
+              id="admin-agent-prenom-input"
+              type="text"
+              class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5"
+            />
+          </div>
         </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="admin-agent-matricule-input" class="block font-semibold text-slate-700 mb-1">
+              Matricule
+            </label>
+            <input
+              id="admin-agent-matricule-input"
+              type="text"
+              class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5"
+            />
+          </div>
+
+          <div>
+            <label for="admin-agent-email-input" class="block font-semibold text-slate-700 mb-1">
+              Email
+            </label>
+            <input
+              id="admin-agent-email-input"
+              type="email"
+              class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="admin-agent-grade-select" class="block font-semibold text-slate-700 mb-1">
+              Grade
+            </label>
+            <select id="admin-agent-grade-select" class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5">
+              <option value="">— Non renseigné —</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="admin-agent-role-select" class="block font-semibold text-slate-700 mb-1">
+              Rôle applicatif
+            </label>
+            <select id="admin-agent-role-select" class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5">
+              <option value="AGENT">Agent</option>
+              <option value="MANAGER">Responsable N+1</option>
+              <option value="SECRETARIAT">Secrétariat</option>
+              <option value="ADMIN">Administrateur Système</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="admin-agent-service-select" class="block font-semibold text-slate-700 mb-1">
+              Section / Service
+            </label>
+            <select id="admin-agent-service-select" class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5">
+              <option value="">— Sans section —</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="admin-agent-n1-select" class="block font-semibold text-slate-700 mb-1">
+              Supérieur N+1
+            </label>
+            <select id="admin-agent-n1-select" class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5">
+              <option value="">— Aucun N+1 —</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="flex items-center gap-2 text-slate-700 cursor-pointer pt-1">
+          <input
+            type="checkbox"
+            id="admin-agent-actif-cb"
+            checked
+            class="rounded border-slate-300 text-marianne-blue"
+          />
+          <span>Compte agent actif</span>
+        </label>
+
+        <p id="admin-agent-modal-feedback" class="text-[11px] font-medium text-rose-700 min-h-[1rem]"></p>
       </div>
 
       <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
         <button
           type="button"
-          id="admin-role-cancel"
+          id="admin-agent-cancel"
           class="px-3 py-1.5 rounded border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
         >
           Annuler
         </button>
         <button
           type="button"
-          id="admin-role-save"
+          id="admin-agent-save"
           class="px-3 py-1.5 rounded bg-marianne-blue hover:bg-blue-900 text-white text-xs font-semibold cursor-pointer"
         >
-          Enregistrer
+          Enregistrer l'agent
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- Modale : Créer / Modifier une section -->
+  <div id="admin-section-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-lg border border-marianne-border shadow-xl w-full max-w-lg p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-200 pb-2.5">
+        <h4 class="text-sm font-bold text-marianne-blue">Créer / Modifier une Section</h4>
+        <button type="button" id="admin-section-close" class="text-slate-400 hover:text-slate-700 text-sm font-bold cursor-pointer">
+          ✕
+        </button>
+      </div>
+
+      <div class="space-y-3 text-xs">
+        <div>
+          <label for="admin-section-select" class="block font-semibold text-slate-700 mb-1">
+            Section existante à modifier (ou « Nouvelle section »)
+          </label>
+          <select id="admin-section-select" class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5">
+            <option value="">+ Nouvelle section</option>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2">
+            <label for="admin-section-nom" class="block font-semibold text-slate-700 mb-1">
+              Nom du service / section
+            </label>
+            <input
+              id="admin-section-nom"
+              type="text"
+              placeholder="Ex. Section Numérique"
+              class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5"
+            />
+          </div>
+
+          <div>
+            <label for="admin-section-code" class="block font-semibold text-slate-700 mb-1">
+              Code section
+            </label>
+            <input
+              id="admin-section-code"
+              type="text"
+              placeholder="Ex. SNI"
+              class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5 uppercase"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label for="admin-section-parent" class="block font-semibold text-slate-700 mb-1">
+            Service parent (optionnel)
+          </label>
+          <select id="admin-section-parent" class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5">
+            <option value="">— Aucun service parent —</option>
+          </select>
+        </div>
+
+        <p id="admin-section-modal-feedback" class="text-[11px] font-medium text-rose-700 min-h-[1rem]"></p>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
+        <button
+          type="button"
+          id="admin-section-cancel"
+          class="px-3 py-1.5 rounded border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+        >
+          Annuler
+        </button>
+        <button
+          type="button"
+          id="admin-section-save"
+          class="px-3 py-1.5 rounded bg-marianne-blue hover:bg-blue-900 text-white text-xs font-semibold cursor-pointer"
+        >
+          Enregistrer la section
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale : Ajouter un type de position -->
+  <div id="admin-pos-type-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-lg border border-marianne-border shadow-xl w-full max-w-md p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-200 pb-2.5">
+        <h4 class="text-sm font-bold text-marianne-blue">Ajouter un type de position</h4>
+        <button type="button" id="admin-pos-type-close" class="text-slate-400 hover:text-slate-700 text-sm font-bold cursor-pointer">
+          ✕
+        </button>
+      </div>
+
+      <form id="admin-pos-type-form" class="space-y-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="admin-pos-type-code" class="block font-semibold text-slate-700 mb-1">
+              Code type *
+            </label>
+            <input
+              id="admin-pos-type-code"
+              type="text"
+              placeholder="Ex. PERM_EXCEP"
+              class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5 uppercase"
+            />
+          </div>
+
+          <div>
+            <label for="admin-pos-type-categorie" class="block font-semibold text-slate-700 mb-1">
+              Catégorie *
+            </label>
+            <select
+              id="admin-pos-type-categorie"
+              class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5"
+            >
+              <option value="ABSENCE_EXCEPTIONNELLE">Absence exceptionnelle</option>
+              <option value="ACTIVITE_EXT">Activité extérieure</option>
+              <option value="PRESENCE">Présence</option>
+              <option value="CONGE">Congé / Permission</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label for="admin-pos-type-libelle" class="block font-semibold text-slate-700 mb-1">
+            Libellé *
+          </label>
+          <input
+            id="admin-pos-type-libelle"
+            type="text"
+            placeholder="Ex. Permission exceptionnelle"
+            class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5"
+          />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+          <div>
+            <label for="admin-pos-type-couleur" class="block font-semibold text-slate-700 mb-1">
+              Couleur
+            </label>
+            <input
+              id="admin-pos-type-couleur"
+              type="color"
+              value="#0369a1"
+              class="h-8 w-full rounded border border-marianne-border bg-white p-0.5 cursor-pointer"
+            />
+          </div>
+
+          <div class="space-y-1.5 pt-3">
+            <label class="flex items-center gap-2 text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                id="admin-pos-type-rationnaire"
+                class="rounded border-slate-300 text-marianne-blue"
+              />
+              <span>Compte rationnaire</span>
+            </label>
+
+            <label class="flex items-center gap-2 text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                id="admin-pos-type-validation"
+                checked
+                class="rounded border-slate-300 text-marianne-blue"
+              />
+              <span>Nécessite validation</span>
+            </label>
+          </div>
+        </div>
+
+        <p id="admin-pos-type-feedback" class="text-[11px] font-medium text-rose-700 min-h-[1rem]"></p>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
+          <button
+            type="button"
+            id="admin-pos-type-cancel"
+            class="px-3 py-1.5 rounded border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            Annuler
+          </button>
+          <button
+            type="submit"
+            id="admin-pos-type-save"
+            class="px-3 py-1.5 rounded bg-marianne-blue hover:bg-blue-900 text-white text-xs font-semibold cursor-pointer"
+          >
+            Créer le type
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 

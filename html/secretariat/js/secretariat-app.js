@@ -1,7 +1,4 @@
 (() => {
-  const urlParams = new URLSearchParams(window.location.search);
-  const asLogin = urlParams.get("as_login");
-
   const state = {
     month: currentMonthStr(),
     serviceId: "",
@@ -19,20 +16,23 @@
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   }
 
-  function withAuthQuery(url) {
-    if (!asLogin) return url;
-    const sep = url.includes("?") ? "&" : "?";
-    return `${url}${sep}as_login=${encodeURIComponent(asLogin)}`;
+  function csrfCookie() {
+    const item = document.cookie.split("; ").find((part) => part.startsWith("planning_genie_csrf="));
+    return item ? decodeURIComponent(item.slice("planning_genie_csrf=".length)) : "";
   }
 
-  function propagateNavLinks() {
-    if (!asLogin) return;
-    ["btn-back-agent", "link-agent", "link-manager", "link-admin"].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) {
-        const baseHref = el.getAttribute("href") || "/";
-        el.href = withAuthQuery(baseHref);
-      }
+  function authFetch(url, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
+    const headers = new Headers(options.headers || {});
+    if (!["GET", "HEAD", "OPTIONS"].includes(method) && !headers.has("X-CSRF-Token")) {
+      const token = csrfCookie();
+      if (token) headers.set("X-CSRF-Token", token);
+    }
+    return fetch(url, {
+      credentials: "same-origin",
+      cache: "no-store",
+      ...options,
+      headers,
     });
   }
 
@@ -46,14 +46,18 @@
     });
   }
 
-  function switchTab(tabName) {
+  function hideAllPanels() {
     document.querySelectorAll(".sec-panel").forEach((panel) => {
       panel.classList.add("hidden");
     });
+  }
+
+  function switchTab(tabName) {
+    hideAllPanels();
     const targetPanel = document.getElementById(`sec-panel-${tabName}`);
     if (targetPanel) targetPanel.classList.remove("hidden");
 
-    document.querySelectorAll(".sec-tab-btn").forEach((btn) => {
+    document.querySelectorAll("[data-sec-tab]").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.secTab === tabName);
     });
   }
@@ -63,9 +67,11 @@
     if (state.month) params.set("month", state.month);
     if (state.serviceId) params.set("service_id", state.serviceId);
     if (state.search.trim()) params.set("search", state.search.trim());
-    if (asLogin) params.set("as_login", asLogin);
-
-    const res = await fetch(`/api/secretariat/overview?${params.toString()}`);
+    const res = await authFetch(`/api/secretariat/overview?${params.toString()}`);
+    if (res.status === 401) {
+      window.location.assign("/");
+      return;
+    }
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `Erreur HTTP ${res.status}`);
@@ -101,15 +107,15 @@
       d.services.forEach((srv) => {
         const opt = document.createElement("option");
         opt.value = String(srv.id_service);
-        opt.textContent = srv.code_section
-          ? `${srv.nom_service} (${srv.code_section})`
-          : srv.nom_service;
+        opt.textContent = srv.nom_service;
         serviceSelect.appendChild(opt);
       });
     }
 
     renderKPIs(d);
     renderOverviewTable(d);
+    renderPersonnelTable(d.personnel || []);
+    renderSuppleancesTable(d.suppleances || []);
     renderAbsencesTable(d.positions || []);
     renderRationnaires(d.rationnaire_s1 || []);
     renderAnomalies(d.anomalies || []);
@@ -194,13 +200,13 @@
               .join("")
           : `<span style="font-size:12px;color:#94a3b8;">Aucune position sur le mois</span>`;
 
-        const fullName = `${ag.prenom || ""} ${ag.nom || ""}`.trim();
+        const fullName = `${ag.libelle_grade ? `${ag.libelle_grade} ` : ""}${ag.prenom || ""} ${ag.nom || ""}`.trim();
         const codeTag = ag.matricule || ag.login_windows || "";
 
         return `
           <tr>
             <td><strong>${escapeHtml(fullName)}</strong> <span style="font-size:12px;color:#64748b;">${codeTag ? `(${escapeHtml(codeTag)})` : ""}</span></td>
-            <td>${escapeHtml(ag.nom_service || ag.code_section || "Non affecté")}</td>
+            <td>${escapeHtml(ag.nom_service || "Non affecté")}</td>
             <td>${escapeHtml(n1Label)}</td>
             <td>${todayHtml}</td>
             <td>${monthHtml}</td>
@@ -210,11 +216,83 @@
       .join("");
   }
 
+  function renderPersonnelTable(personnel) {
+    const tbody = document.getElementById("sec-personnel-tbody");
+    const countEl = document.getElementById("sec-personnel-count");
+
+    if (countEl) {
+      countEl.textContent = `${personnel.length} agent(s)`;
+    }
+    if (!tbody) return;
+
+    if (!personnel.length) {
+      tbody.innerHTML = `<tr><td colspan="11" class="empty-cell">Aucun agent trouvé.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = personnel
+      .map((person) => {
+        const gradeLabel = person.code_grade && person.code_grade !== "—" && person.grade !== person.code_grade
+          ? `${person.grade} (${person.code_grade})`
+          : person.grade || "—";
+        const catLabel = person.categorie_spa && person.categorie_spa !== "—" && person.categorie !== person.categorie_spa
+          ? `${person.categorie} (${person.categorie_spa})`
+          : person.categorie || "—";
+
+        return `
+          <tr>
+            <td>${escapeHtml(person.matricule || "—")}</td>
+            <td><strong>${escapeHtml(person.nom || "")}</strong></td>
+            <td>${escapeHtml(person.prenom || "")}</td>
+            <td>${escapeHtml(gradeLabel)}</td>
+            <td>${escapeHtml(catLabel)}</td>
+            <td>${escapeHtml(person.service || "—")}</td>
+            <td>${escapeHtml(person.role || "—")}</td>
+            <td>${escapeHtml(person.responsable_n1 || "—")}</td>
+            <td>${escapeHtml(person.login_windows || "—")}</td>
+            <td>${escapeHtml(person.email || "—")}</td>
+            <td>${escapeHtml(person.statut || "—")}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  function renderSuppleancesTable(suppleances) {
+    const tbody = document.getElementById("sec-suppleances-tbody");
+    const countEl = document.getElementById("sec-suppleances-count");
+    const rows = suppleances || [];
+
+    if (countEl) {
+      countEl.textContent = `${rows.length} suppléance(s)`;
+    }
+    if (!tbody) return;
+
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">Aucune suppléance trouvée.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows
+      .map((sp) => `
+        <tr>
+          <td><strong>${escapeHtml(sp.titulaire || "—")}</strong></td>
+          <td><strong>${escapeHtml(sp.suppleant || "—")}</strong></td>
+          <td>${escapeHtml(sp.service || "—")}</td>
+          <td>${sp.date_debut ? formatDateFr(sp.date_debut) : "—"}</td>
+          <td>${sp.date_fin ? formatDateFr(sp.date_fin) : "—"}</td>
+          <td>${escapeHtml(sp.statut || "—")}</td>
+          <td>${escapeHtml(sp.motif || "—")}</td>
+        </tr>
+      `)
+      .join("");
+  }
+
   function renderAbsencesTable(positions) {
     const tbody = document.getElementById("sec-absences-tbody");
     if (!tbody) return;
 
-    const rows = positions.filter((p) => (p.code_type || "").toUpperCase() !== "PRESENT");
+    const rows = (positions || []).filter((p) => (p.code_type || "").toUpperCase() !== "PRESENT");
     if (!rows.length) {
       tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">Aucune absence ou mission sur ce mois.</td></tr>`;
       return;
@@ -226,7 +304,7 @@
         return `
           <tr>
             <td><strong>${escapeHtml(agentName)}</strong></td>
-            <td>${escapeHtml(p.nom_service || p.code_section || "Non affecté")}</td>
+            <td>${escapeHtml(p.nom_service || "Non affecté")}</td>
             <td>${escapeHtml(p.type_libelle || p.code_type)}</td>
             <td>${formatDateFr(p.date_debut)}</td>
             <td>${formatDateFr(p.date_fin)}</td>
@@ -385,7 +463,7 @@
                 class="pos-pill ${pendingCls}"
                 style="background:${escapeHtml(bg)}"
                 data-pos-id="${p.id_position}"
-                title="${escapeHtml(p.type_libelle)} (${p.statut_global})"
+                title="${escapeHtml(p.type_libelle)} (${escapeHtml(p.statut_global)})"
               >${escapeHtml(shortCode)}</span>
             </td>
           `;
@@ -421,7 +499,7 @@
 
     titleEl.textContent = `${pos.agent_prenom || ""} ${pos.agent_nom || ""} — ${pos.type_libelle || pos.code_type}`;
     bodyEl.innerHTML = `
-      <p><strong>Service :</strong> ${escapeHtml(pos.nom_service || pos.code_section || "Non renseigné")}</p>
+      <p><strong>Service :</strong> ${escapeHtml(pos.nom_service || "Non renseigné")}</p>
       <p><strong>Période :</strong> Du ${formatDateFr(pos.date_debut)} au ${formatDateFr(pos.date_fin)}</p>
       <p><strong>Statut :</strong> ${escapeHtml(pos.statut_global)}</p>
       <p><strong>Motif :</strong> ${escapeHtml(pos.motif || "—")}</p>
@@ -429,32 +507,418 @@
     modal.classList.remove("hidden");
   }
 
-  function exportRationnairesCSV() {
-    const rows = state.data?.rationnaire_s1 || [];
-    if (!rows.length) return;
+  function buildTabExportDataset(tabKey) {
+    const d = state.data;
+    if (!d) return null;
 
-    const header = ["Jour", "Date", "Effectif_Total", "Non_Mangeants", "Repas_Prevus", "Taux_Presence_Pct"];
+    const todayStr = todayIsoStr();
+    const agents = d.agents || [];
+    const positions = d.positions || [];
+
+    switch (tabKey) {
+      case "overview": {
+        return {
+          filename: `situation_globale_${state.month}`,
+          sheetName: "Situation globale",
+          headers: ["Matricule", "Agent", "Service", "Responsable N+1", "Position du jour", "Positions sur le mois"],
+          rows: agents.map((ag) => {
+            const agPositions = positions.filter((p) => Number(p.id_agent) === Number(ag.id_agent));
+            const todayPos = agPositions.filter((p) => p.date_debut <= todayStr && p.date_fin >= todayStr);
+            const fullName = `${ag.libelle_grade ? `${ag.libelle_grade} ` : ""}${ag.prenom || ""} ${ag.nom || ""}`.trim();
+            const todayText = todayPos.length
+              ? todayPos.map((p) => p.type_libelle || p.code_type).join(", ")
+              : "Présent (défaut)";
+            const monthText = agPositions.length
+              ? agPositions
+                  .map((p) => `${p.type_libelle || p.code_type} (${formatDateFr(p.date_debut)} -> ${formatDateFr(p.date_fin)})`)
+                  .join(" | ")
+              : "Aucune";
+            return [
+              ag.matricule || "—",
+              fullName,
+              ag.nom_service || "Non affecté",
+              ag.responsable_n1_nom || "—",
+              todayText,
+              monthText,
+            ];
+          }),
+        };
+      }
+
+      case "personnel": {
+        const personnel = d.personnel || [];
+        return {
+          filename: `repertoire_personnel_${state.month}`,
+          sheetName: "Personnel",
+          headers: [
+            "Matricule",
+            "Nom",
+            "Prénom",
+            "Grade",
+            "Catégorie",
+            "Service",
+            "Rôle",
+            "Responsable N+1",
+            "Login Windows",
+            "Email",
+            "Statut",
+          ],
+          rows: personnel.map((person) => {
+            const gradeLabel = person.code_grade && person.code_grade !== "—" && person.grade !== person.code_grade
+              ? `${person.grade} (${person.code_grade})`
+              : person.grade || "—";
+            const catLabel = person.categorie_spa && person.categorie_spa !== "—" && person.categorie !== person.categorie_spa
+              ? `${person.categorie} (${person.categorie_spa})`
+              : person.categorie || "—";
+            return [
+              person.matricule || "—",
+              person.nom || "",
+              person.prenom || "",
+              gradeLabel,
+              catLabel,
+              person.service || "—",
+              person.role || "—",
+              person.responsable_n1 || "—",
+              person.login_windows || "—",
+              person.email || "—",
+              person.statut || "—",
+            ];
+          }),
+        };
+      }
+
+      case "suppleances": {
+        const suppleances = d.suppleances || [];
+        return {
+          filename: `suppleances_${state.month}`,
+          sheetName: "Suppléances",
+          headers: ["Titulaire", "Suppléant", "Service", "Du", "Au", "Statut", "Motif"],
+          rows: suppleances.map((sp) => [
+            sp.titulaire || "—",
+            sp.suppleant || "—",
+            sp.service || "—",
+            sp.date_debut ? formatDateFr(sp.date_debut) : "—",
+            sp.date_fin ? formatDateFr(sp.date_fin) : "—",
+            sp.statut || "—",
+            sp.motif || "—",
+          ]),
+        };
+      }
+
+      case "absences": {
+        const rows = positions.filter((p) => (p.code_type || "").toUpperCase() !== "PRESENT");
+        return {
+          filename: `absences_missions_${state.month}`,
+          sheetName: "Absences & Missions",
+          headers: ["Agent", "Service", "Type", "Du", "Au", "Statut"],
+          rows: rows.map((p) => [
+            `${p.agent_prenom || ""} ${p.agent_nom || ""}`.trim(),
+            p.nom_service || "Non affecté",
+            p.type_libelle || p.code_type,
+            formatDateFr(p.date_debut),
+            formatDateFr(p.date_fin),
+            p.statut_global || "—",
+          ]),
+        };
+      }
+
+      case "rationnaires": {
+        const rows = d.rationnaire_s1 || [];
+        const startLabel = rows[0]?.date || state.month;
+        return {
+          filename: `rationnaires_S1_${startLabel}`,
+          sheetName: "Rationnaires S+1",
+          headers: ["Jour", "Date", "Effectif total", "Rationnaires prévus", "Non mangeants", "Absents / Missions"],
+          rows: rows.map((r) => {
+            const rationnairesVal = r.repas_prevus ?? r.rationnaires ?? 0;
+            const absentsVal = Math.max(0, (r.effectif_total ?? 0) - rationnairesVal - (r.non_mangeants ?? 0));
+            return [
+              r.jour || "",
+              formatDateFr(r.date),
+              r.effectif_total ?? 0,
+              rationnairesVal,
+              r.non_mangeants ?? 0,
+              absentsVal,
+            ];
+          }),
+        };
+      }
+
+      case "anomalies": {
+        const anomalies = d.anomalies || [];
+        return {
+          filename: `anomalies_${state.month}`,
+          sheetName: "Anomalies",
+          headers: ["Type", "Agent", "Service", "Détail"],
+          rows: anomalies.map((a) => [
+            a.type || "ANOMALIE",
+            a.agent || "—",
+            a.service || "Non affecté",
+            a.detail || "—",
+          ]),
+        };
+      }
+
+      default:
+        return null;
+    }
+  }
+
+  function downloadCsvFile(filename, headers, rows) {
+    const escapeCsvCell = (val) => {
+      const text = String(val ?? "").replace(/\r?\n/g, " ");
+      if (/[;"\n]/.test(text)) {
+        return `"${text.replace(/"/g, '""')}"`;
+      }
+      return text;
+    };
+
     const lines = [
-      header.join(";"),
-      ...rows.map((r) =>
-        [
-          r.jour || "",
-          r.date || "",
-          r.effectif_total ?? 0,
-          r.non_mangeants ?? 0,
-          r.repas_prevus ?? r.rationnaires ?? 0,
-          r.taux_presence ?? 0,
-        ].join(";")
-      ),
+      headers.map(escapeCsvCell).join(";"),
+      ...rows.map((row) => row.map(escapeCsvCell).join(";")),
     ];
 
     const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `rationnaires_S1_${rows[0].date}.csv`;
+    a.download = `${filename}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  function xmlEscape(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
+
+  function excelColumnName(colIndex) {
+    let idx = colIndex + 1;
+    let name = "";
+    while (idx > 0) {
+      const rem = (idx - 1) % 26;
+      name = String.fromCharCode(65 + rem) + name;
+      idx = Math.floor((idx - 1) / 26);
+    }
+    return name;
+  }
+
+  const CRC32_TABLE = (() => {
+    const tbl = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) {
+        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      tbl[i] = c >>> 0;
+    }
+    return tbl;
+  })();
+
+  function crc32(bytes) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) {
+      crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  async function deflateRaw(bytes) {
+    if (typeof CompressionStream === "undefined") {
+      return { data: bytes, method: 0 };
+    }
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+    return { data: compressed, method: 8 };
+  }
+
+  async function buildZipBlob(entries) {
+    const encoder = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    for (const entry of entries) {
+      const nameBytes = encoder.encode(entry.name);
+      const rawBytes = encoder.encode(entry.content);
+      const checksum = crc32(rawBytes);
+      const { data: compBytes, method } = await deflateRaw(rawBytes);
+
+      const localHeader = new Uint8Array(30);
+      const lv = new DataView(localHeader.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true);
+      lv.setUint16(8, method, true);
+      lv.setUint16(10, 0, true);
+      lv.setUint16(12, 0x0021, true);
+      lv.setUint32(14, checksum, true);
+      lv.setUint32(18, compBytes.length, true);
+      lv.setUint32(22, rawBytes.length, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+
+      localParts.push(localHeader, nameBytes, compBytes);
+
+      const centralHeader = new Uint8Array(46);
+      const cv = new DataView(centralHeader.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, method, true);
+      cv.setUint16(12, 0, true);
+      cv.setUint16(14, 0x0021, true);
+      cv.setUint32(16, checksum, true);
+      cv.setUint32(20, compBytes.length, true);
+      cv.setUint32(24, rawBytes.length, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, offset, true);
+
+      centralParts.push(centralHeader, nameBytes);
+      offset += localHeader.length + nameBytes.length + compBytes.length;
+    }
+
+    const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(4, 0, true);
+    ev.setUint16(6, 0, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, offset, true);
+    ev.setUint16(20, 0, true);
+
+    return new Blob([...localParts, ...centralParts, eocd], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+  }
+
+  async function downloadXlsxFile(filename, sheetName, headers, rows) {
+    const safeSheetName = String(sheetName || "Export").replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Export";
+    const allRows = [headers, ...rows];
+
+    const colsXml = headers.length
+      ? `<cols>${headers
+          .map((h, i) => {
+            const maxLen = Math.max(
+              String(h ?? "").length,
+              ...rows.map((r) => String(r[i] ?? "").length)
+            );
+            const width = Math.min(Math.max(maxLen + 3, 12), 55);
+            return `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`;
+          })
+          .join("")}</cols>`
+      : "";
+
+    const rowsXml = allRows
+      .map((row, rIdx) => {
+        const styleAttr = rIdx === 0 ? ` s="1"` : "";
+        const cellsXml = row
+          .map((val, cIdx) => {
+            const ref = `${excelColumnName(cIdx)}${rIdx + 1}`;
+            if (typeof val === "number" && Number.isFinite(val)) {
+              return `<c r="${ref}"${styleAttr}><v>${val}</v></c>`;
+            }
+            return `<c r="${ref}" t="inlineStr"${styleAttr}><is><t xml:space="preserve">${xmlEscape(val)}</t></is></c>`;
+          })
+          .join("");
+        return `<row r="${rIdx + 1}">${cellsXml}</row>`;
+      })
+      .join("");
+
+    const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  ${colsXml}
+  <sheetData>${rowsXml}</sheetData>
+</worksheet>`;
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="${xmlEscape(safeSheetName)}" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>`;
+
+    const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+    const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="2">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+  </fills>
+  <borders count="1">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+  </cellXfs>
+</styleSheet>`;
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`;
+
+    const blob = await buildZipBlob([
+      { name: "[Content_Types].xml", content: contentTypesXml },
+      { name: "_rels/.rels", content: rootRelsXml },
+      { name: "xl/workbook.xml", content: workbookXml },
+      { name: "xl/_rels/workbook.xml.rels", content: workbookRelsXml },
+      { name: "xl/styles.xml", content: stylesXml },
+      { name: "xl/worksheets/sheet1.xml", content: sheetXml },
+    ]);
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${filename}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function exportTabData(tabKey, format) {
+    const dataset = buildTabExportDataset(tabKey);
+    if (!dataset) return;
+
+    if (format === "xlsx") {
+      await downloadXlsxFile(dataset.filename, dataset.sheetName, dataset.headers, dataset.rows);
+    } else {
+      downloadCsvFile(dataset.filename, dataset.headers, dataset.rows);
+    }
   }
 
   function shiftMonth(delta) {
@@ -488,13 +952,39 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    propagateNavLinks();
     updateMonthLabel();
 
-    document.querySelectorAll(".sec-tab-btn").forEach((btn) => {
+    document.querySelectorAll("[data-sec-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        if (btn.dataset.secTab) switchTab(btn.dataset.secTab);
+        const tabName = btn.dataset.secTab;
+        if (!tabName) return;
+        switchTab(tabName);
       });
+    });
+
+    document.querySelectorAll("[data-export-tab]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await exportTabData(btn.dataset.exportTab, btn.dataset.exportFmt || "csv");
+        } catch (error) {
+          handleError(error);
+        }
+      });
+    });
+
+    document.getElementById("btn-logout")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const response = await authFetch("/api/auth/logout", {
+          method: "POST",
+        });
+        if (!response.ok) throw new Error(`Erreur HTTP ${response.status}`);
+        window.location.assign("/");
+      } catch (error) {
+        button.disabled = false;
+        handleError(error);
+      }
     });
 
     const monthPicker = document.getElementById("month-picker");
@@ -539,9 +1029,6 @@
         fetchOverview().catch(handleError);
       });
     }
-
-    const exportBtn = document.getElementById("btn-export-csv");
-    if (exportBtn) exportBtn.addEventListener("click", exportRationnairesCSV);
 
     const closeModalBtn = document.getElementById("btn-close-modal");
     const detailModal = document.getElementById("detail-modal");

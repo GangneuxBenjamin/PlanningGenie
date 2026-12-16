@@ -115,23 +115,6 @@ export class MonthCalendarView {
 
   getSelectableTypes() {
     const baseTypes = Array.isArray(this.typesPositions) ? [...this.typesPositions] : [];
-    const requiredTypes = [
-      { code_type: "PRESENT", libelle: "Présent au poste", couleur_hex: "#16a34a" },
-      { code_type: "MISSION", libelle: "Mission extérieure", couleur_hex: "#2563eb" },
-      { code_type: "STAGE", libelle: "Stage", couleur_hex: "#0891b2" },
-      { code_type: "CONGE", libelle: "Congé", couleur_hex: "#d97706" },
-      { code_type: "ABSENCE", libelle: "Absence", couleur_hex: "#dc2626" },
-    ];
-
-    for (const reqType of requiredTypes) {
-      const exists = baseTypes.some(
-        (t) => String(t?.code_type || "").trim().toUpperCase() === reqType.code_type
-      );
-      if (!exists) {
-        baseTypes.push(reqType);
-      }
-    }
-
     return baseTypes.filter((tp) => !this.isHiddenType(tp));
   }
 
@@ -197,6 +180,10 @@ export class MonthCalendarView {
 
     const isEdit = Boolean(position && position.id_position);
     const availableTypes = this.getSelectableTypes();
+    if (!isEdit && !availableTypes.length) {
+      window.alert("Aucun type de position actif n'est disponible.");
+      return;
+    }
     const targetCode = String(
       position?.code_type || availableTypes[0]?.code_type || "PRESENT"
     ).toUpperCase();
@@ -222,7 +209,6 @@ export class MonthCalendarView {
     const halfEndVal = isEdit
       ? String(position?.demi_journee_fin || "APRES_MIDI").toUpperCase()
       : halfDay || "APRES_MIDI";
-    const intituleVal = position?.intitule || "";
     const empVal = position?.emplacement || "";
     const motifVal = isEdit ? this.normalizeInitialMotif(position?.motif) : "";
 
@@ -291,11 +277,10 @@ export class MonthCalendarView {
           <input type="text" data-dd-motif value="${escapeHtml(motifVal)}" placeholder="Précisez le motif..." required class="w-full rounded border border-marianne-border px-2 py-1.5 text-xs focus:border-marianne-blue focus:outline-none" />
         </div>
 
-        <details class="text-[11px] text-slate-600" ${intituleVal || empVal ? "open" : ""}>
-          <summary class="cursor-pointer select-none text-marianne-blue hover:underline">Options (intitulé, lieu)</summary>
-          <div class="mt-1.5 space-y-1.5">
-            <input type="text" data-dd-intitule value="${escapeHtml(intituleVal)}" placeholder="Intitulé (optionnel)" class="w-full rounded border border-marianne-border px-2 py-1 text-xs text-slate-900 focus:border-marianne-blue focus:outline-none" />
-            <input type="text" data-dd-emp value="${escapeHtml(empVal)}" placeholder="Emplacement / Lieu (optionnel)" class="w-full rounded border border-marianne-border px-2 py-1 text-xs text-slate-900 focus:border-marianne-blue focus:outline-none" />
+        <details class="text-[11px] text-slate-600" ${empVal ? "open" : ""}>
+          <summary class="cursor-pointer select-none text-marianne-blue hover:underline">Lieu (optionnel)</summary>
+          <div class="mt-1.5">
+            <input type="text" data-dd-emp value="${escapeHtml(empVal)}" placeholder="Lieu autorisé" class="w-full rounded border border-marianne-border px-2 py-1 text-xs text-slate-900 focus:border-marianne-blue focus:outline-none" />
           </div>
         </details>
 
@@ -354,7 +339,7 @@ export class MonthCalendarView {
     dropdown.querySelector("[data-dd-delete]")?.addEventListener("click", async () => {
       if (!isEdit) return;
       try {
-        const { ok, status, data } = await this.apiClient.deletePlanningPosition(position.id_position);
+        const { ok, status, data } = await this.apiClient.deletePlanningPosition(position.id_position, position.version);
         if (!ok) {
           showDdError(data?.detail || `Erreur (${status}) lors de la suppression.`);
           return;
@@ -373,7 +358,6 @@ export class MonthCalendarView {
       const dateFin = dropdown.querySelector("[data-dd-end]")?.value || "";
       const demiJourneeDebut = (dropdown.querySelector("[data-dd-half-start]")?.value || "MATIN").toUpperCase();
       const demiJourneeFin = (dropdown.querySelector("[data-dd-half-end]")?.value || "APRES_MIDI").toUpperCase();
-      const intitule = (dropdown.querySelector("[data-dd-intitule]")?.value || "").trim();
       const emplacement = (dropdown.querySelector("[data-dd-emp]")?.value || "").trim();
       const motifInput = dropdown.querySelector("[data-dd-motif]");
       const motif = (motifInput?.value || "").trim();
@@ -394,23 +378,15 @@ export class MonthCalendarView {
         return;
       }
 
-      const dureeJours = this.computeHalfDaysCount(
-        dateDebut,
-        demiJourneeDebut,
-        dateFin,
-        demiJourneeFin
-      );
-
       const body = {
         code_type: codeType,
         date_debut: dateDebut,
         date_fin: dateFin,
         demi_journee_debut: demiJourneeDebut,
         demi_journee_fin: demiJourneeFin,
-        duree_heures: dureeJours,
-        intitule: intitule || null,
         emplacement: emplacement || null,
         motif,
+        ...(isEdit ? { version: position.version } : {}),
       };
 
       try {
@@ -514,12 +490,10 @@ export class MonthCalendarView {
     const buildTooltip = (pos, halfLabel, excepList = []) => {
       const parts = [];
       if (pos) {
-        const intitule = (pos.intitule || "").trim();
         const lieu = (pos.emplacement || "").trim();
         const posLabel = pos.libelle || pos.code_type || "";
         const motif = this.normalizeInitialMotif(pos.motif);
         parts.push(`${halfLabel} — ${posLabel}`);
-        if (intitule) parts.push(`Intitulé : ${intitule}`);
         if (lieu) parts.push(`Lieu : ${lieu}`);
         if (motif) parts.push(`Motif : ${motif}`);
       } else {
@@ -527,7 +501,7 @@ export class MonthCalendarView {
       }
 
       for (const ex of excepList) {
-        const exLabel = (ex.intitule || "").trim() || ex.libelle || ex.type_libelle || "Abs. excep.";
+        const exLabel = ex.libelle || ex.type_libelle || "Abs. excep.";
         const slot = this.extractSlotFromMotif(ex.motif);
         const exMotif = this.normalizeInitialMotif(ex.motif);
         parts.push(`Absence excep. : ${exLabel}${slot ? ` [${slot}]` : ""}${exMotif ? ` — ${exMotif}` : ""}`);
@@ -624,7 +598,7 @@ export class MonthCalendarView {
 
         if (isSameFullDayPos) {
           const displayLabel =
-            (matinPos.intitule || "").trim() || matinPos.libelle || matinPos.code_type || "";
+            matinPos.libelle || matinPos.type_libelle || matinPos.code_type || "";
           cell.classList.add(
             "p-1.5",
             "justify-between",
@@ -660,7 +634,7 @@ export class MonthCalendarView {
 
           if (matinPos) {
             const label =
-              (matinPos.intitule || "").trim() || matinPos.libelle || matinPos.code_type || "";
+              matinPos.libelle || matinPos.type_libelle || matinPos.code_type || "";
             matinSlot.style.backgroundColor = `${matinPos.couleur_hex}22`;
             matinSlot.innerHTML = `
               <div class="flex items-center gap-1 min-w-0 overflow-hidden">
@@ -702,7 +676,7 @@ export class MonthCalendarView {
 
           if (apremPos) {
             const label =
-              (apremPos.intitule || "").trim() || apremPos.libelle || apremPos.code_type || "";
+              apremPos.libelle || apremPos.type_libelle || apremPos.code_type || "";
             apremSlot.style.backgroundColor = `${apremPos.couleur_hex}22`;
             apremSlot.innerHTML = `
               <div class="flex items-center gap-0.5 min-w-0 overflow-hidden">
@@ -768,7 +742,7 @@ export class MonthCalendarView {
     }
 
     for (const item of rows) {
-      const typeLabel = item.intitule || item.type_libelle || item.libelle || item.code_type || "";
+      const typeLabel = item.type_libelle || item.libelle || item.code_type || "";
       const temporalStatus = this.computeTemporalStatus(item.date_debut, item.date_fin);
       const halfStart = formatHalfDayLabel(item.demi_journee_debut);
       const halfEnd = formatHalfDayLabel(item.demi_journee_fin);

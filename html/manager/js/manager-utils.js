@@ -1,53 +1,3 @@
-const params = new URLSearchParams(window.location.search);
-
-export function getEffectiveLogin() {
-  const fromUrl = params.get("as_login");
-  if (fromUrl) return fromUrl;
-  try {
-    const raw = sessionStorage.getItem("planning_genie_session");
-    if (!raw) return null;
-    const sess = JSON.parse(raw);
-    if (sess?.auth_mode === "override_dev") {
-      return sess.user?.login_windows || sess.as_login || null;
-    }
-    return sess?.user?.login_windows || null;
-  } catch {
-    return null;
-  }
-}
-
-export const asLogin = getEffectiveLogin();
-
-export function apiUrl(path, loginOverride = asLogin) {
-  if (!loginOverride) return path;
-  const sep = path.includes("?") ? "&" : "?";
-  return `${path}${sep}as_login=${encodeURIComponent(loginOverride)}`;
-}
-
-export function csrfCookie() {
-  const item = document.cookie.split("; ").find((part) => part.startsWith("planning_genie_csrf="));
-  return item ? decodeURIComponent(item.slice("planning_genie_csrf=".length)) : "";
-}
-
-export function apiFetch(url, options = {}) {
-  const method = String(options.method || "GET").toUpperCase();
-  const headers = new Headers(options.headers || {});
-  if (options.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
-    const token = csrfCookie();
-    if (token) headers.set("X-CSRF-Token", token);
-  }
-  return fetch(url, {
-    ...options,
-    method,
-    headers,
-    credentials: "same-origin",
-    cache: "no-store",
-  });
-}
-
 export function toLocalIsoDate(dt) {
   const y = dt.getFullYear();
   const m = String(dt.getMonth() + 1).padStart(2, "0");
@@ -94,50 +44,36 @@ export function escapeHtml(val) {
 }
 
 export const DEFAULT_TILES = [
-  { id: "kpi_cards", label: "Indicateurs clés (KPI : Présents, Demandes, Suppléance)", zone: "center", visible: true },
+  { id: "kpi_cards", label: "Indicateurs clés", zone: "center", visible: true },
   { id: "team_planning", label: "Planning d'équipe interactif", zone: "center", visible: true },
-  { id: "pending_requests", label: "Demandes en attente et Actions", zone: "center", visible: true },
-  { id: "rationnaire", label: "Restauration Collective : Effectifs Rationnaires (S+1)", zone: "center", visible: true },
-  { id: "delegation_tool", label: "Outil Suppléance et Délégation", zone: "right", visible: true },
-  { id: "bulk_planning_tool", label: "Outil Modification de Planning rapide", zone: "right", visible: true },
+  { id: "pending_requests", label: "Demandes en attente", zone: "center", visible: true },
+  { id: "rationnaire", label: "Prévisionnel restauration — semaine S+1", zone: "center", visible: true },
+  { id: "delegation_tool", label: "Gestion des suppléances", zone: "right", visible: true },
+  { id: "bulk_planning_tool", label: "Modification rapide du planning", zone: "right", visible: true },
 ];
 
-export function getTilesStorageKey(currentLogin = null) {
-  const userKey = asLogin || currentLogin || "default";
-  return `planning_genie_manager_tiles_${userKey}`;
+function getTilesStorageKey(login = "default") {
+  return `planning_genie_manager_tiles_${login}`;
 }
 
-export function loadTilesConfig(currentLogin = null) {
+export function loadTilesConfig(login = "default") {
   try {
-    const raw = localStorage.getItem(getTilesStorageKey(currentLogin));
-    if (!raw) return DEFAULT_TILES.map((t) => ({ ...t }));
-    const saved = JSON.parse(raw);
-    if (!Array.isArray(saved)) return DEFAULT_TILES.map((t) => ({ ...t }));
-
+    const saved = JSON.parse(localStorage.getItem(getTilesStorageKey(login)) || "null");
+    if (!Array.isArray(saved)) return DEFAULT_TILES.map((item) => ({ ...item }));
     const byId = new Map(saved.map((item) => [item.id, item]));
-    const merged = [];
-    for (const item of saved) {
-      const def = DEFAULT_TILES.find((d) => d.id === item.id);
-      if (def) {
-        merged.push({
-          id: def.id,
-          label: def.label,
-          zone: item.zone === "right" ? "right" : "center",
-          visible: item.visible !== false,
-        });
-      }
-    }
-    for (const def of DEFAULT_TILES) {
-      if (!byId.has(def.id)) {
-        merged.push({ ...def });
-      }
-    }
-    return merged;
+    return DEFAULT_TILES.map((item) => {
+      const current = byId.get(item.id);
+      return current ? {
+        ...item,
+        zone: current.zone === "right" ? "right" : "center",
+        visible: current.visible !== false,
+      } : { ...item };
+    });
   } catch {
-    return DEFAULT_TILES.map((t) => ({ ...t }));
+    return DEFAULT_TILES.map((item) => ({ ...item }));
   }
 }
 
-export function saveTilesConfig(tiles, currentLogin = null) {
-  localStorage.setItem(getTilesStorageKey(currentLogin), JSON.stringify(tiles));
+export function saveTilesConfig(tiles, login = "default") {
+  localStorage.setItem(getTilesStorageKey(login), JSON.stringify(tiles));
 }

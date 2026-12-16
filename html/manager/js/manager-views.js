@@ -1,11 +1,4 @@
-import { apiFetch, escapeHtml, formatDateFr, formatDayShort } from "./manager-utils.js";
-
-function formatRequestMotif(rawMotif) {
-  const cleaned = String(rawMotif || "")
-    .replace(/^\[\d{2}:\d{2}-\d{2}:\d{2}\]\s*/, "")
-    .trim();
-  return cleaned || "—";
-}
+import { escapeHtml, formatDateFr, formatDayShort } from "./manager-utils.js?v=2";
 
 export function getActiveSuppleanceEnCours(state) {
   return state.data?.suppleance_en_cours || state.session?.suppleance_en_cours || null;
@@ -16,28 +9,20 @@ export function isActingAsSuppleant(state) {
   const roleCode = String(
     state.session?.user?.role?.code_role || state.session?.user?.code_role || ""
   ).toUpperCase();
-  return Boolean(sup && roleCode === "AGENT");
+  return Boolean(sup?.delegated && roleCode === "AGENT");
 }
 
 export function canValidateInCurrentContext(state) {
-  const sup = getActiveSuppleanceEnCours(state);
-  if (!sup || !isActingAsSuppleant(state)) return true;
-  return sup.deleguer_validation !== false;
+  return state.data?.permissions?.validation === true;
 }
 
 export function canEditPlanningInCurrentContext(state) {
-  const sup = getActiveSuppleanceEnCours(state);
-  if (!sup || !isActingAsSuppleant(state)) return true;
-  return sup.deleguer_planning !== false;
+  return state.data?.permissions?.planning === true;
 }
 
 export function handleAuthOrAccessError(status, state) {
   if (status === 401) {
     window.location.href = "/";
-    return true;
-  }
-  if (status === 403 && isActingAsSuppleant(state)) {
-    window.location.href = "/dashboard/agent";
     return true;
   }
   return false;
@@ -71,7 +56,8 @@ export function applyTilesLayout(state) {
     state.activeNav === "dashboard" ||
     state.activeNav === "planning" ||
     state.activeNav === "requests" ||
-    state.activeNav === "replacements";
+    state.activeNav === "replacements" ||
+    state.activeNav === "rationnaire";
 
   let visibleRightCount = 0;
 
@@ -79,7 +65,10 @@ export function applyTilesLayout(state) {
     const el = document.querySelector(`[data-tile-id="${tile.id}"]`);
     if (!el) continue;
 
-    if (tile.zone === "right") {
+    // The rationnaire has its own navigation view and must always occupy
+    // the main column, regardless of the user's saved tile-zone preference.
+    const placeInRightColumn = tile.zone === "right" && state.activeNav !== "rationnaire";
+    if (placeInRightColumn) {
       rightContainer.appendChild(el);
     } else {
       centerContainer.appendChild(el);
@@ -87,15 +76,17 @@ export function applyTilesLayout(state) {
 
     const showInCurrentNav =
       state.activeNav === "dashboard" ||
+      (state.activeNav === "rationnaire" && tile.id === "rationnaire") ||
       (state.activeNav === "planning" &&
         (tile.id === "team_planning" || tile.id === "bulk_planning_tool")) ||
       (state.activeNav === "requests" && tile.id === "pending_requests") ||
       (state.activeNav === "replacements" && tile.id === "delegation_tool");
 
-    const shouldDisplay = tile.visible && showInCurrentNav;
+    const shouldDisplay = showInCurrentNav &&
+      (state.activeNav === "rationnaire" || tile.visible);
     el.classList.toggle("hidden", !shouldDisplay);
 
-    if (tile.zone === "right" && shouldDisplay) {
+    if (placeInRightColumn && shouldDisplay) {
       visibleRightCount += 1;
     }
   }
@@ -200,6 +191,57 @@ export function renderTilesSettings(state) {
   });
 }
 
+export function renderRationnaire(rows = []) {
+  const slot = document.getElementById("mgr-rationnaire-slot");
+  if (!slot) return;
+
+  const safeRows = Array.isArray(rows) ? rows : [];
+  const body = safeRows.length
+    ? safeRows.map((row) => {
+        const meals = Number(row.repas_prevus || 0);
+        const total = Number(row.effectif_total || 0);
+        const rate = Number(row.taux_presence || 0);
+        return `
+          <tr class="border-b border-slate-100 last:border-0">
+            <td class="py-2.5 pr-3 font-medium text-slate-800">${escapeHtml(row.jour || "")}</td>
+            <td class="py-2.5 pr-3 text-slate-600">${escapeHtml(formatDateFr(row.date || ""))}</td>
+            <td class="py-2.5 pr-3 text-slate-700">${total.toLocaleString("fr-FR")}</td>
+            <td class="py-2.5 pr-3 text-slate-700">${rate.toLocaleString("fr-FR")} %</td>
+            <td class="py-2.5 font-semibold text-slate-800">${meals.toLocaleString("fr-FR")}</td>
+          </tr>`;
+      }).join("")
+    : '<tr><td colspan="5" class="py-4 text-center text-slate-500">Aucune donnée prévisionnelle disponible.</td></tr>';
+
+  slot.innerHTML = `
+    <section class="rounded-lg border border-marianne-border bg-white p-4 shadow-xs">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+        <div>
+          <h2 class="text-sm font-bold text-marianne-blue">Restauration collective — effectifs prévisionnels S+1</h2>
+          <p class="mt-1 text-xs text-slate-500">Prévision du lundi au vendredi, selon les positions de l'équipe et les déclarations « non mangeant ».</p>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" data-manager-rationnaire-export="csv" class="rounded border border-emerald-300 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50">Exporter CSV (2 semaines)</button>
+          <button type="button" data-manager-rationnaire-export="xlsx" class="rounded bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800">Exporter XLSX</button>
+        </div>
+      </div>
+      <p id="manager-rationnaire-export-feedback" role="status" class="mb-2 min-h-[1rem] text-[11px]"></p>
+      <div class="overflow-x-auto">
+        <table class="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr class="border-b border-slate-200 text-marianne-muted">
+              <th class="py-2 pr-3 font-semibold">Jour</th>
+              <th class="py-2 pr-3 font-semibold">Date</th>
+              <th class="py-2 pr-3 font-semibold">Effectif total</th>
+              <th class="py-2 pr-3 font-semibold">Taux estimé</th>
+              <th class="py-2 font-semibold">Repas prévus</th>
+            </tr>
+          </thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
+    </section>`;
+}
+
 export function renderTeamList(members) {
   const listEl = document.getElementById("manager-team-list");
   if (!listEl) return;
@@ -249,7 +291,8 @@ export function switchNav(navKey, state) {
     navKey === "dashboard" ||
     navKey === "planning" ||
     navKey === "requests" ||
-    navKey === "replacements"
+    navKey === "replacements" ||
+    navKey === "rationnaire"
   ) {
     centerTiles?.classList.remove("hidden");
     applyTilesLayout(state);
@@ -273,73 +316,40 @@ export function switchNav(navKey, state) {
   }
 }
 
-export function renderKpis(kpis) {
+export function renderKpis(kpis, data = {}) {
   const presentsEl = document.getElementById("kpi-presents");
   const pendingEl = document.getElementById("kpi-pending");
   const suppleanceEl = document.getElementById("kpi-suppleance");
-
   if (presentsEl) {
-    presentsEl.textContent = `${kpis?.presents_aujourd_hui ?? 0} / ${kpis?.total_equipe ?? 0}`;
+    const presentCount = Number(kpis?.presents_aujourd_hui ?? 0);
+    const teamCount = Number(kpis?.total_equipe ?? 0);
+    presentsEl.textContent = `${presentCount} / ${teamCount}`;
   }
-  if (pendingEl) {
-    pendingEl.textContent = String(kpis?.demandes_en_attente ?? 0);
-  }
+  if (pendingEl) pendingEl.textContent = String(kpis?.demandes_en_attente ?? 0);
   if (suppleanceEl) {
-    const sup = kpis?.suppleance_active;
-    suppleanceEl.textContent = sup?.suppleant_nom_complet || "[Aucune suppléance]";
+    const sup = data.suppleance_en_cours;
+    suppleanceEl.textContent = sup?.delegated
+      ? `Titulaire #${sup.id_titulaire}`
+      : "Aucune suppléance en cours";
   }
 }
 
 export function renderSelects(data, state) {
-  const supSelect = document.getElementById("select-suppleant");
-  const btnActivateDel = document.getElementById("btn-activate-delegation");
-  const isSuppleant = isActingAsSuppleant(state);
-
-  if (supSelect) {
-    const prev = supSelect.value;
-    supSelect.innerHTML = `<option value="">Suppléant</option>`;
-    for (const s of data.suppleants || []) {
-      const opt = document.createElement("option");
-      opt.value = String(s.id_agent);
-      opt.textContent = `${s.prenom || ""} ${s.nom || ""}`.trim();
-      supSelect.appendChild(opt);
-    }
-    if (prev) supSelect.value = prev;
-    supSelect.disabled = isSuppleant;
-  }
-
-  if (btnActivateDel) {
-    btnActivateDel.disabled = isSuppleant;
-  }
-
-  const canEditPlanning = canEditPlanningInCurrentContext(state);
   const btnApplyBulk = document.getElementById("btn-apply-bulk");
-  if (btnApplyBulk) {
-    btnApplyBulk.disabled = !canEditPlanning;
-  }
-
+  if (btnApplyBulk) btnApplyBulk.disabled = !canEditPlanningInCurrentContext(state);
   const types = data.types_positions || [];
   const modalTypeSel = document.getElementById("mgr-modal-type");
   if (modalTypeSel) {
-    const prev = modalTypeSel.value;
-    modalTypeSel.innerHTML = `<option value="">Choisir un type</option>`;
-    for (const tp of types) {
-      const opt = document.createElement("option");
-      opt.value = tp.code_type;
-      opt.textContent = tp.libelle || tp.code_type;
-      modalTypeSel.appendChild(opt);
-    }
-    if (prev) modalTypeSel.value = prev;
+    const previous = modalTypeSel.value;
+    modalTypeSel.replaceChildren(new Option("Choisir un type", ""));
+    for (const type of types) modalTypeSel.add(new Option(type.libelle || type.code_type, type.code_type));
+    if (previous) modalTypeSel.value = previous;
   }
-
   const modalAgentSel = document.getElementById("mgr-modal-agent");
   if (modalAgentSel) {
-    modalAgentSel.innerHTML = "";
-    for (const m of data.team_members || []) {
-      const opt = document.createElement("option");
-      opt.value = String(m.id_agent);
-      opt.textContent = `${m.prenom || ""} ${m.nom || ""}`.trim();
-      modalAgentSel.appendChild(opt);
+    modalAgentSel.replaceChildren();
+    for (const member of data.team_members || []) {
+      modalAgentSel.add(new Option(`${member.prenom || ""} ${member.nom || ""}`.trim(), String(member.id_agent)));
     }
   }
 }
@@ -403,25 +413,14 @@ export function renderPlanningTable(data, state, ctxMenu, onSelectContext) {
 
       if (activePos) {
         const hex = activePos.couleur_hex || "#1e3a6e";
-        const typeLabel = activePos.type_libelle || activePos.libelle || activePos.code_type || "";
-        const intitule = String(activePos.intitule || "").trim();
-        const lieu = String(activePos.emplacement || "").trim();
-        const motif = String(activePos.motif || "").trim();
-
         badge.style.backgroundColor = `${hex}25`;
         badge.style.color = hex;
         badge.style.border = `1px solid ${hex}`;
-        badge.textContent = intitule || typeLabel;
-
-        const tooltipParts = [`${typeLabel} (${activePos.date_debut} → ${activePos.date_fin})`];
-        if (intitule) tooltipParts.push(`Intitulé : ${intitule}`);
-        if (lieu) tooltipParts.push(`Lieu : ${lieu}`);
-        if (motif && motif !== intitule) tooltipParts.push(`Motif : ${motif}`);
-        td.title = tooltipParts.join("\n");
+        badge.textContent = activePos.type_libelle || activePos.code_type;
+        td.title = `${activePos.type_libelle || activePos.code_type} (${activePos.date_debut} → ${activePos.date_fin})`;
       } else {
         badge.className += " bg-slate-100 text-slate-500";
         badge.textContent = "—";
-        td.title = `Aucune position (${d})`;
       }
 
       if (canEditPlanning) {
@@ -429,9 +428,18 @@ export function renderPlanningTable(data, state, ctxMenu, onSelectContext) {
           ev.preventDefault();
           ev.stopPropagation();
           onSelectContext({ member, dayIso: d, position: activePos });
+          if (ev.type === "click" && !activePos) {
+            ctxMenu?.classList.add("hidden");
+            ctxMenu?.querySelector("#ctx-create-position")?.click();
+            return;
+          }
           if (!ctxMenu) return;
+          ctxMenu.querySelector("#ctx-create-position")?.classList.toggle("hidden", Boolean(activePos));
+          for (const selector of ["#ctx-edit-position", "#ctx-delete-absence", "#ctx-transfer-mgmt"]) {
+            ctxMenu.querySelector(selector)?.classList.toggle("hidden", !activePos);
+          }
           ctxMenu.style.left = `${Math.min(ev.clientX, window.innerWidth - 220)}px`;
-          ctxMenu.style.top = `${Math.min(ev.clientY, window.innerHeight - 130)}px`;
+          ctxMenu.style.top = `${Math.min(ev.clientY, window.innerHeight - 160)}px`;
           ctxMenu.classList.remove("hidden");
         };
 
@@ -447,66 +455,44 @@ export function renderPlanningTable(data, state, ctxMenu, onSelectContext) {
   }
 }
 
-export function renderPendingRequests(requests, state, onReload) {
+export function renderPendingRequests(requests, state, onDecision) {
   const tbody = document.getElementById("pending-requests-body");
-  tbody.innerHTML = "";
-
-  const canValidate = canValidateInCurrentContext(state);
-  const disabledAttr = canValidate ? "" : "disabled";
-  const disabledCls = canValidate ? "cursor-pointer" : "opacity-45 cursor-not-allowed";
-
-  if (!requests || !requests.length) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="6" class="py-3 px-3 text-slate-500 text-center">Aucune demande en attente.</td>
-      </tr>
-    `;
+  if (!tbody) return;
+  tbody.replaceChildren();
+  if (!requests?.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 5;
+    cell.className = "py-3 px-3 text-slate-500 text-center";
+    cell.textContent = "Aucune demande en attente.";
+    row.append(cell);
+    tbody.append(row);
     return;
   }
-
-  for (const req of requests) {
-    const tr = document.createElement("tr");
-    const fullName = `${req.nom || ""}, ${req.prenom || ""}`;
-    const datesLabel = req.date_debut === req.date_fin
-      ? req.date_debut
-      : `${req.date_debut} → ${req.date_fin}`;
-    const motifLabel = formatRequestMotif(req.motif);
-
-    tr.innerHTML = `
-      <td class="py-2 px-3 font-medium text-slate-800 whitespace-nowrap">${escapeHtml(fullName)}</td>
-      <td class="py-2 px-3 text-slate-700">${escapeHtml(req.type_libelle || req.code_type)}</td>
-      <td class="py-2 px-3 text-slate-700 whitespace-nowrap">${escapeHtml(datesLabel)}</td>
-      <td class="py-2 px-3 text-slate-700">${escapeHtml(motifLabel)}</td>
-      <td class="py-2 px-3">
-        <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">${escapeHtml(req.statut_global)}</span>
-      </td>
-      <td class="py-2 px-3 whitespace-nowrap space-x-1">
-        <button type="button" data-req-id="${req.id_position}" data-action="VALIDER" ${disabledAttr} class="btn-req-action px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold ${disabledCls}">Valider</button>
-        <button type="button" data-req-id="${req.id_position}" data-action="REFUSER" ${disabledAttr} class="btn-req-action px-2 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold ${disabledCls}">Refuser</button>
-      </td>
-    `;
-    tbody.appendChild(tr);
+  for (const request of requests) {
+    const row = document.createElement("tr");
+    const dates = request.date_debut === request.date_fin ? request.date_debut : `${request.date_debut} → ${request.date_fin}`;
+    for (const value of [`${request.nom || ""}, ${request.prenom || ""}`, request.type_libelle || request.code_type || "", dates, request.statut_global || ""]) {
+      const cell = document.createElement("td");
+      cell.className = "py-2 px-3 text-slate-700";
+      cell.textContent = value;
+      row.append(cell);
+    }
+    const actions = document.createElement("td");
+    actions.className = "py-2 px-3 whitespace-nowrap space-x-1";
+    for (const [action, label, style] of [
+      ["VALIDER", "Valider", "bg-emerald-600 hover:bg-emerald-700"],
+      ["REFUSER", "Refuser", "bg-rose-600 hover:bg-rose-700"],
+    ]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.className = `px-2 py-1 rounded text-white font-semibold ${style}`;
+      button.disabled = !canValidateInCurrentContext(state);
+      button.addEventListener("click", () => onDecision(request.id_position, action));
+      actions.append(button);
+    }
+    row.append(actions);
+    tbody.append(row);
   }
-
-  tbody.querySelectorAll(".btn-req-action").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (btn.disabled) return;
-      const reqId = Number(btn.dataset.reqId);
-      const action = btn.dataset.action;
-
-      const resp = await apiFetch(
-        `/api/manager/requests/${reqId}/decision${
-          state.currentLogin ? `?as_login=${encodeURIComponent(state.currentLogin)}` : ""
-        }`,
-        {
-          method: "POST",
-          body: JSON.stringify({ action }),
-        }
-      );
-      if (handleAuthOrAccessError(resp.status, state)) return;
-      if (resp.ok) {
-        await onReload();
-      }
-    });
-  });
 }

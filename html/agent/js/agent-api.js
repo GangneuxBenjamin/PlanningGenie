@@ -1,14 +1,4 @@
 export class AgentApiClient {
-  constructor(overrideLogin = null) {
-    this.overrideLogin = overrideLogin;
-  }
-
-  buildUrl(path) {
-    if (!this.overrideLogin) return path;
-    const sep = path.includes("?") ? "&" : "?";
-    return `${path}${sep}as_login=${encodeURIComponent(this.overrideLogin)}`;
-  }
-
   getCsrfToken() {
     const cookie = document.cookie
       .split("; ")
@@ -34,7 +24,7 @@ export class AgentApiClient {
       }
     }
 
-    return fetch(this.buildUrl(path), {
+    return fetch(path, {
       ...options,
       method,
       headers,
@@ -58,8 +48,8 @@ export class AgentApiClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
-    const data = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, data };
+    const data = await res.json();
+    return { ok: res.ok, data };
   }
 
   async createPlanningPosition(payload) {
@@ -85,9 +75,9 @@ export class AgentApiClient {
     return { ok: res.ok, status: res.status, data };
   }
 
-  async deletePlanningPosition(idPosition) {
+  async deletePlanningPosition(idPosition, version) {
     const res = await this.request(
-      `/api/agent/planning/position/${encodeURIComponent(idPosition)}`,
+      `/api/agent/planning/position/${encodeURIComponent(idPosition)}?version=${encodeURIComponent(version)}`,
       { method: "DELETE" }
     );
     const data = await res.json().catch(() => ({}));
@@ -125,10 +115,6 @@ export class AgentApiClient {
     });
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, data };
-  }
-
-  async fetchManagerDashboard() {
-    return this.request("/api/manager/dashboard", { cache: "no-store" });
   }
 
   async logout() {

@@ -1,7 +1,7 @@
-import { AgentApiClient } from "./agent-api.js?v=12";
-import { formatDateFr, MonthCalendarView } from "./agent-calendar.js?v=12";
-import { PositionFormController } from "./agent-form.js?v=8";
-import { PositionsTableView } from "./agent-positions-table.js?v=8";
+import { AgentApiClient } from "./agent-api.js?v=11";
+import { MonthCalendarView } from "./agent-calendar.js?v=11";
+import { PositionFormController } from "./agent-form.js?v=6";
+import { PositionsTableView } from "./agent-positions-table.js?v=7";
 import { TabNavigator } from "./agent-tabs.js?v=6";
 import { TileManager } from "./agent-tiles.js?v=6";
 
@@ -15,181 +15,16 @@ const PARTIALS = [
   "/html/agent/partials/tab-parametres.html"
 ];
 
-function getEffectiveLogin() {
-  const fromUrl = new URLSearchParams(window.location.search).get("as_login");
-  if (fromUrl) return fromUrl;
-  try {
-    const stored = JSON.parse(sessionStorage.getItem("planning_genie_session") || "null");
-    if (stored?.auth_mode === "override_dev") {
-      return stored.user?.login_windows || stored.as_login || null;
-    }
-    return stored?.user?.login_windows || null;
-  } catch {
-    return null;
-  }
-}
-
-function getLocalTodayIso() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
-    now.getDate()
-  ).padStart(2, "0")}`;
-}
-
-function setText(id, value) {
-  const el = document.getElementById(id);
-  if (el) el.textContent = value;
-}
-
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
-}
-
-const effectiveLogin = getEffectiveLogin();
-const apiClient = new AgentApiClient(effectiveLogin);
+const apiClient = new AgentApiClient();
 const calendarView = new MonthCalendarView(apiClient, {
   onPlanningUpdated: async () => {
     await loadDashboard();
   }
 });
 const tableView = new PositionsTableView();
-const tileManager = new TileManager(effectiveLogin);
+const tileManager = new TileManager();
 
 let latestDashboardData = null;
-let currentYearMonth = getLocalTodayIso().slice(0, 7);
-
-function showRepasFeedback(type, message) {
-  const element = document.getElementById("repas-feedback");
-  if (!element) return;
-  element.classList.remove(
-    "hidden",
-    "bg-red-50", "border-red-300", "text-red-800",
-    "bg-emerald-50", "border-emerald-300", "text-emerald-800"
-  );
-  if (type === "error") {
-    element.classList.add("bg-red-50", "border-red-300", "text-red-800");
-  } else {
-    element.classList.add("bg-emerald-50", "border-emerald-300", "text-emerald-800");
-  }
-  element.textContent = message;
-}
-
-async function loadRepasExclusions() {
-  const dateInput = document.getElementById("agent-repas-date");
-  const listElement = document.getElementById("agent-repas-list");
-  if (!listElement) return;
-
-  const referenceDate = dateInput?.value || `${currentYearMonth}-01`;
-  const month = referenceDate.slice(0, 7);
-
-  try {
-    const { ok, status, data } = await apiClient.fetchMealExclusions(month);
-    if (!ok) {
-      listElement.textContent = `Impossible de charger les déclarations (HTTP ${status}).`;
-      return;
-    }
-
-    const exclusions = Array.isArray(data?.exclusions) ? data.exclusions : [];
-    if (!exclusions.length) {
-      listElement.textContent = `Aucun jour déclaré « non mangeant » sur ${month}.`;
-      return;
-    }
-
-    listElement.innerHTML = exclusions
-      .map((item) => {
-        const rawDate = escapeHtml(item.date_jour);
-        const safeDateFr = escapeHtml(formatDateFr(item.date_jour));
-        const safeMotif = escapeHtml(item.motif);
-        return `
-          <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
-            <strong class="font-semibold">${safeDateFr}</strong>
-            ${safeMotif ? `<span class="text-amber-700">(${safeMotif})</span>` : ""}
-            <button
-              type="button"
-              data-delete-repas-date="${rawDate}"
-              title="Retirer pour ce jour"
-              class="text-amber-800 hover:text-red-700 font-bold cursor-pointer"
-            >×</button>
-          </span>
-        `;
-      })
-      .join("");
-
-    listElement.querySelectorAll("[data-delete-repas-date]").forEach((button) => {
-      button.addEventListener("click", async () => {
-        const targetDate = button.getAttribute("data-delete-repas-date");
-        if (targetDate) await submitMealExclusion(targetDate, false, null);
-      });
-    });
-  } catch (err) {
-    listElement.textContent = `Erreur réseau lors du chargement des déclarations (${err.message}).`;
-  }
-}
-
-async function submitMealExclusion(dateJour, nonMangeant, motif) {
-  if (!dateJour) {
-    showRepasFeedback("error", "Veuillez sélectionner un jour.");
-    return;
-  }
-
-  const dateFr = formatDateFr(dateJour);
-
-  try {
-    const { ok, status, data } = await apiClient.setMealExclusion({
-      date_jour: dateJour,
-      non_mangeant: Boolean(nonMangeant),
-      motif: nonMangeant ? (motif || "").trim() || null : null
-    });
-
-    if (!ok) {
-      const detail =
-        typeof data?.detail === "string"
-          ? data.detail
-          : `Erreur HTTP ${status} lors de l'enregistrement.`;
-      showRepasFeedback("error", detail);
-      return;
-    }
-
-    showRepasFeedback(
-      "success",
-      nonMangeant
-        ? `Enregistré : vous êtes marqué « non mangeant » le ${dateFr}.`
-        : `Indication retirée pour le ${dateFr}.`
-    );
-
-    if (!nonMangeant) {
-      const motifInput = document.getElementById("agent-repas-motif");
-      if (motifInput) motifInput.value = "";
-    }
-    await loadRepasExclusions();
-  } catch (err) {
-    showRepasFeedback("error", `Erreur réseau lors de l'enregistrement (${err.message}).`);
-  }
-}
-
-function bindRepasControls() {
-  const dateInput = document.getElementById("agent-repas-date");
-  const motifInput = document.getElementById("agent-repas-motif");
-  const form = document.getElementById("agent-repas-form");
-  const clearButton = document.getElementById("btn-agent-retirer-non-mangeant");
-
-  if (dateInput && !dateInput.value) dateInput.value = getLocalTodayIso();
-  dateInput?.addEventListener("change", loadRepasExclusions);
-
-  form?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    await submitMealExclusion(dateInput?.value, true, motifInput?.value);
-  });
-
-  clearButton?.addEventListener("click", async () => {
-    await submitMealExclusion(dateInput?.value, false, null);
-  });
-}
 
 const tabNavigator = new TabNavigator((tabName) => {
   calendarView.removeLogoutNavItems();
@@ -212,38 +47,176 @@ const formController = new PositionFormController(apiClient, async () => {
   await loadDashboard();
 });
 
-async function updateManagerSwitchButton(agentData) {
+function getLocalTodayIso() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate()
+  ).padStart(2, "0")}`;
+}
+
+let currentYearMonth = getLocalTodayIso().slice(0, 7);
+
+function setText(id, value) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = value;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function showRepasFeedback(type, message) {
+  const element = document.getElementById("repas-feedback");
+  if (!element) return;
+  element.classList.remove(
+    "hidden",
+    "bg-red-50", "border-red-300", "text-red-800",
+    "bg-emerald-50", "border-emerald-300", "text-emerald-800"
+  );
+  if (type === "error") {
+    element.classList.add("bg-red-50", "border-red-300", "text-red-800");
+  } else {
+    element.classList.add("bg-emerald-50", "border-emerald-300", "text-emerald-800");
+  }
+  element.textContent = message;
+}
+
+async function loadRepasExclusions() {
+  const dateInput = document.getElementById("agent-repas-date");
+  const listElement = document.getElementById("agent-repas-list");
+  if (!listElement) return;
+
+  const referenceDate = dateInput?.value || getLocalTodayIso();
+  const month = referenceDate.slice(0, 7);
+
+  try {
+    const { ok, status, data } = await apiClient.fetchMealExclusions(month);
+    if (!ok) {
+      listElement.textContent = `Impossible de charger les déclarations (HTTP ${status}).`;
+      return;
+    }
+
+    const exclusions = Array.isArray(data?.exclusions) ? data.exclusions : [];
+    if (!exclusions.length) {
+      listElement.textContent = `Aucun jour déclaré « non mangeant » sur ${month}.`;
+      return;
+    }
+
+    listElement.innerHTML = exclusions.map((item) => {
+      const safeDate = escapeHtml(item.date_jour);
+      const safeMotif = escapeHtml(item.motif);
+      return `
+        <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
+          <strong class="font-semibold">${safeDate}</strong>
+          ${safeMotif ? `<span class="text-amber-700">(${safeMotif})</span>` : ""}
+          <button
+            type="button"
+            data-delete-repas-date="${safeDate}"
+            title="Retirer pour ce jour"
+            class="text-amber-800 hover:text-red-700 font-bold cursor-pointer"
+          >×</button>
+        </span>
+      `;
+    }).join("");
+
+    listElement.querySelectorAll("[data-delete-repas-date]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const targetDate = button.getAttribute("data-delete-repas-date");
+        if (targetDate) await submitMealExclusion(targetDate, false, null);
+      });
+    });
+  } catch {
+    listElement.textContent = "Erreur réseau lors du chargement des déclarations.";
+  }
+}
+
+async function submitMealExclusion(dateJour, nonMangeant, motif) {
+  if (!dateJour) {
+    showRepasFeedback("error", "Veuillez sélectionner un jour.");
+    return;
+  }
+
+  try {
+    const { ok, status, data } = await apiClient.setMealExclusion({
+      date_jour: dateJour,
+      non_mangeant: Boolean(nonMangeant),
+      motif: nonMangeant ? (motif || "").trim() || null : null
+    });
+
+    if (!ok) {
+      const detail = typeof data?.detail === "string" ? data.detail : `Erreur HTTP ${status} lors de l'enregistrement.`;
+      showRepasFeedback("error", detail);
+      return;
+    }
+
+    showRepasFeedback(
+      "success",
+      nonMangeant
+        ? `Enregistré : vous êtes marqué « non mangeant » le ${dateJour}.`
+        : `Indication retirée pour le ${dateJour}.`
+    );
+
+    if (!nonMangeant) {
+      const motifInput = document.getElementById("agent-repas-motif");
+      if (motifInput) motifInput.value = "";
+    }
+    await loadRepasExclusions();
+  } catch {
+    showRepasFeedback("error", "Erreur réseau lors de l'enregistrement.");
+  }
+}
+
+function bindRepasControls() {
+  const dateInput = document.getElementById("agent-repas-date");
+  const motifInput = document.getElementById("agent-repas-motif");
+  const form = document.getElementById("agent-repas-form");
+  const clearButton = document.getElementById("btn-agent-retirer-non-mangeant");
+
+  if (dateInput && !dateInput.value) dateInput.value = getLocalTodayIso();
+  dateInput?.addEventListener("change", loadRepasExclusions);
+
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await submitMealExclusion(dateInput?.value, true, motifInput?.value);
+  });
+
+  clearButton?.addEventListener("click", async () => {
+    await submitMealExclusion(dateInput?.value, false, null);
+  });
+}
+
+async function updateManagerSwitchButton() {
   const button = document.getElementById("btn-switch-manager");
   if (!button) return;
 
-  // Vérification autoritative côté serveur
+  // L'API Manager résout elle-même les droits et la suppléance depuis la session.
+  // Aucun identifiant transmis par le navigateur ne peut usurper un autre compte.
   try {
-    const response = await apiClient.fetchManagerDashboard();
+    const response = await fetch("/api/manager/dashboard", {
+      credentials: "same-origin",
+      cache: "no-store"
+    });
     if (!response.ok) {
       button.classList.add("hidden");
       return;
     }
 
-    const mgrData = await response.json();
-    if (!mgrData.permissions?.validation && !mgrData.permissions?.planning) {
+    const data = await response.json();
+    if (!data.permissions?.validation && !data.permissions?.planning) {
       button.classList.add("hidden");
       return;
     }
 
-    const delegation = mgrData.suppleance_en_cours || agentData?.suppleance_en_cours;
-    if (delegation) {
-      const titulaire = delegation.titulaire_nom_complet
-        ? ` de ${delegation.titulaire_nom_complet}`
-        : "";
-      button.textContent = `Espace Manager (Suppléance${titulaire})`;
-    } else {
-      button.textContent = "Espace Manager";
-    }
-
-    const loginParam = effectiveLogin || agentData?.user?.login_windows || "";
-    button.href = loginParam
-      ? `/manager?as_login=${encodeURIComponent(loginParam)}`
-      : "/manager";
+    const delegation = data.suppleance_en_cours;
+    button.textContent = delegation
+      ? "Espace Manager (Suppléance)"
+      : "Espace Manager";
+    button.href = "/manager";
     button.classList.remove("hidden");
   } catch {
     button.classList.add("hidden");
@@ -307,7 +280,7 @@ function renderTileDemandesList(positions) {
     item.innerHTML = `
       <div class="min-w-0">
         <div class="font-medium truncate">${escapeHtml(pos.type_libelle || pos.libelle || pos.code_type)}</div>
-        <div class="font-mono text-[11px] text-marianne-muted">${escapeHtml(formatDateFr(pos.date_debut))} → ${escapeHtml(formatDateFr(pos.date_fin))}</div>
+        <div class="font-mono text-[11px] text-marianne-muted">${escapeHtml(pos.date_debut)} → ${escapeHtml(pos.date_fin)}</div>
       </div>
       <span class="shrink-0 px-2 py-0.5 rounded text-[11px] font-semibold bg-white border border-marianne-border">
         ${escapeHtml(pos.statut_global)}
@@ -321,20 +294,13 @@ async function loadDashboard() {
   let data;
   try {
     data = await apiClient.fetchDashboard(currentYearMonth);
-  } catch (err) {
-    if (String(err.message) === "HTTP_401" || String(err.message) === "HTTP_403") {
-      window.location.href = "/";
-      return;
-    }
-    const container = document.getElementById("agent-tabs-container");
-    if (container) {
-      container.innerHTML = `<div class="p-4 rounded border border-rose-200 bg-rose-50 text-rose-800 text-sm">Impossible de charger les données de l'agent. Vérifiez la session ou la connexion.</div>`;
-    }
+  } catch {
+    window.location.href = "/";
     return;
   }
 
   latestDashboardData = data;
-  const u = data.user || {};
+  const u = data.user;
   tileManager.setLoginKey(u.login_windows);
 
   const fullName = `${u.prenom || ""} ${u.nom || ""}`.trim() || "—";
@@ -348,7 +314,7 @@ async function loadDashboard() {
     "Aucun";
 
   setText("agent-identity", `${fullName} (${u.login_windows}) — ${roleLabel}`);
-  await updateManagerSwitchButton(data);
+  await updateManagerSwitchButton();
 
   // Tile Affectation & Identité
   setText("tile-nom-complet", fullName);
@@ -368,6 +334,7 @@ async function loadDashboard() {
   setText("info-service", serviceName);
   setText("info-code-section", codeSection);
   setText("info-role", roleLabel);
+  setText("info-grade", u.grade?.libelle || u.libelle_grade || "—");
   setText("info-responsable-n1", responsableN1Nom);
 
   renderTileDemandesList(data.positions);
@@ -437,8 +404,8 @@ async function init() {
   calendarView.removeLogoutNavItems();
   tabNavigator.bind();
   formController.bind();
-  bindRepasControls();
   bindControls();
+  bindRepasControls();
 
   tileManager.applyLayout();
   tabNavigator.switchTo("tableau-de-bord");
