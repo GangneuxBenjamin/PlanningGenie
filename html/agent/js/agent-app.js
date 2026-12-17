@@ -1,6 +1,6 @@
 import { AgentApiClient } from "./agent-api.js?v=11";
 import { MonthCalendarView } from "./agent-calendar.js?v=11";
-import { PositionFormController } from "./agent-form.js?v=6";
+import { PositionFormController } from "./agent-form.js?v=8";
 import { PositionsTableView } from "./agent-positions-table.js?v=7";
 import { TabNavigator } from "./agent-tabs.js?v=6";
 import { TileManager } from "./agent-tiles.js?v=6";
@@ -190,12 +190,21 @@ function bindRepasControls() {
   });
 }
 
-async function updateManagerSwitchButton() {
+async function updateManagerSwitchButton(user) {
   const button = document.getElementById("btn-switch-manager");
   if (!button) return;
 
-  // L'API Manager résout elle-même les droits et la suppléance depuis la session.
-  // Aucun identifiant transmis par le navigateur ne peut usurper un autre compte.
+  const roleCode = String(user?.role?.code_role || user?.code_role || "").trim().toUpperCase();
+  const mightHaveManagerAccess =
+    roleCode === "MANAGER" ||
+    roleCode === "ADMIN" ||
+    Boolean(user?.suppleance_en_cours?.delegated);
+
+  if (!mightHaveManagerAccess) {
+    button.classList.add("hidden");
+    return;
+  }
+
   try {
     const response = await fetch("/api/manager/dashboard", {
       credentials: "same-origin",
@@ -221,6 +230,23 @@ async function updateManagerSwitchButton() {
   } catch {
     button.classList.add("hidden");
   }
+}
+
+function updateSecretariatSwitchButton(user) {
+  const button = document.getElementById("btn-switch-secretariat");
+  if (!button) return;
+
+  const roleCode = String(user?.role?.code_role || user?.code_role || "").trim().toUpperCase();
+  const canAccessSecretariat =
+    roleCode === "SECRETARIAT" ||
+    roleCode === "ADMIN" ||
+    Boolean(user?.acces_secretariat) ||
+    Boolean(user?.role?.acces_secretariat) ||
+    Boolean(user?.vue_globale) ||
+    Boolean(user?.role?.vue_globale);
+
+  button.classList.toggle("hidden", !canAccessSecretariat);
+  button.classList.toggle("inline-flex", canAccessSecretariat);
 }
 
 function bindColorSettings(data) {
@@ -254,12 +280,12 @@ async function stepMonth(delta) {
   await loadDashboard();
 }
 
-function renderTileDemandesList(positions) {
+function renderTileDemandesList(requests) {
   const countEl = document.getElementById("tile-demandes-count");
   const listEl = document.getElementById("tile-demandes-list");
   if (!listEl) return;
 
-  const filtered = (positions || []).filter(
+  const filtered = (requests || []).filter(
     (p) =>
       calendarView.isAbsencePosition(p) &&
       !calendarView.isHiddenType(p) &&
@@ -314,7 +340,8 @@ async function loadDashboard() {
     "Aucun";
 
   setText("agent-identity", `${fullName} (${u.login_windows}) — ${roleLabel}`);
-  await updateManagerSwitchButton();
+  await updateManagerSwitchButton(u);
+  updateSecretariatSwitchButton(u);
 
   // Tile Affectation & Identité
   setText("tile-nom-complet", fullName);
@@ -337,15 +364,17 @@ async function loadDashboard() {
   setText("info-grade", u.grade?.libelle || u.libelle_grade || "—");
   setText("info-responsable-n1", responsableN1Nom);
 
-  renderTileDemandesList(data.positions);
+  const allRequests = data.absence_requests || [];
+  renderTileDemandesList(allRequests);
   calendarView.renderSituationTable("situation-table-body", data.positions);
   calendarView.renderSituationTable("tab-situation-table-body", data.positions);
 
+  formController.setMaxHoursPerDay(data.max_heures_abs_excep_jour ?? 2);
   formController.setExistingPositions(data.positions);
   formController.populateTypes(data.types_positions);
   calendarView.renderAllLegends(data.types_positions);
   calendarView.renderAllCalendars(data.month, data.planning);
-  tableView.render(data.positions);
+  tableView.render(allRequests);
 
   tileManager.applyLayout();
   bindColorSettings(data);

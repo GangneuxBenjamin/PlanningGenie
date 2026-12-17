@@ -123,7 +123,7 @@ export function renderTilesSettings(state) {
             class="rounded border border-marianne-border bg-white px-2 py-1 text-xs text-slate-700"
           >
             <option value="center" ${tile.zone === "center" ? "selected" : ""}>Zone centrale</option>
-            <option value="right" ${tile.zone === "right" ? "selected" : ""}>Colonne droite (Outils N+1)</option>
+            <option value="right" ${tile.zone === "right" ? "selected" : ""}>Colonne droite (Outils Manager)</option>
           </select>
 
           <button
@@ -191,11 +191,25 @@ export function renderTilesSettings(state) {
   });
 }
 
-export function renderRationnaire(rows = []) {
+export function renderRationnaire(rows = [], data = {}, state = {}) {
   const slot = document.getElementById("mgr-rationnaire-slot");
   if (!slot) return;
 
   const safeRows = Array.isArray(rows) ? rows : [];
+  const sections = Array.isArray(data.sections) ? data.sections : [];
+  const currentService = String(state.serviceId ?? "");
+
+  const sectionOptions = [
+    `<option value="" ${currentService === "" ? "selected" : ""}>Toutes les sections</option>`,
+    ...sections.map((srv) => {
+      const val = String(srv.id_service);
+      const label = srv.code_section
+        ? `${srv.nom_service} (${srv.code_section})`
+        : (srv.nom_service || `Section #${srv.id_service}`);
+      return `<option value="${escapeHtml(val)}" ${currentService === val ? "selected" : ""}>${escapeHtml(label)}</option>`;
+    }),
+  ].join("");
+
   const body = safeRows.length
     ? safeRows.map((row) => {
         const meals = Number(row.repas_prevus || 0);
@@ -219,7 +233,14 @@ export function renderRationnaire(rows = []) {
           <h2 class="text-sm font-bold text-marianne-blue">Restauration collective — effectifs prévisionnels S+1</h2>
           <p class="mt-1 text-xs text-slate-500">Prévision du lundi au vendredi, selon les positions de l'équipe et les déclarations « non mangeant ».</p>
         </div>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <select
+            id="mgr-rationnaire-filter-service"
+            aria-label="Filtrer l'effectif rationnaire par section"
+            class="text-xs rounded border border-marianne-border bg-white px-2.5 py-1.5 text-slate-700"
+          >
+            ${sectionOptions}
+          </select>
           <button type="button" data-manager-rationnaire-export="csv" class="rounded border border-emerald-300 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50">Exporter CSV (2 semaines)</button>
           <button type="button" data-manager-rationnaire-export="xlsx" class="rounded bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800">Exporter XLSX</button>
         </div>
@@ -247,7 +268,7 @@ export function renderTeamList(members) {
   if (!listEl) return;
 
   if (!members.length) {
-    listEl.innerHTML = `<p class="py-3 text-slate-500">Aucun agent rattaché à ce responsable.</p>`;
+    listEl.innerHTML = `<p class="py-3 text-slate-500">Aucun agent rattaché à ce responsable ou à cette section.</p>`;
     return;
   }
 
@@ -257,7 +278,11 @@ export function renderTeamList(members) {
       <div class="py-2.5 flex items-center justify-between gap-2">
         <div>
           <p class="font-semibold text-slate-800">${escapeHtml(`${m.prenom || ""} ${m.nom || ""}`.trim())}</p>
-          <p class="text-[11px] text-slate-500">Login : ${escapeHtml(m.login_windows || "—")} • Matricule : ${escapeHtml(m.matricule || "—")}</p>
+          <p class="text-[11px] text-slate-500">
+            Section : <strong>${escapeHtml(m.nom_service || "Non affecté")}</strong>
+- Login : ${escapeHtml(m.login_windows || "—")}
+- Matricule : ${escapeHtml(m.matricule || "—")}
+          </p>
         </div>
         <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">${escapeHtml(m.code_role || "AGENT")}</span>
       </div>
@@ -309,7 +334,7 @@ export function switchNav(navKey, state) {
     const scopeEl = document.getElementById("manager-scope-info");
     if (scopeEl) {
       const count = (state.data?.team_members || []).length;
-      scopeEl.textContent = `Agents rattachés directement à votre responsabilité : ${count}.`;
+      scopeEl.textContent = `Agents dans le périmètre affiché (direct et sections subordonnées) : ${count}.`;
     }
     renderTilesSettings(state);
     applyTilesLayout(state);
@@ -337,6 +362,22 @@ export function renderKpis(kpis, data = {}) {
 export function renderSelects(data, state) {
   const btnApplyBulk = document.getElementById("btn-apply-bulk");
   if (btnApplyBulk) btnApplyBulk.disabled = !canEditPlanningInCurrentContext(state);
+
+  const sections = data.sections || [];
+  const currentService = String(state.serviceId ?? "");
+  for (const selector of ["#mgr-filter-service", "#mgr-team-filter-service","#mgr-rationnaire-filter-service"]) {
+    const sel = document.querySelector(selector);
+    if (!sel) continue;
+    sel.replaceChildren(new Option("Toutes les sections", ""));
+    for (const srv of sections) {
+      const label = srv.code_section
+        ? `${srv.nom_service} (${srv.code_section})`
+        : (srv.nom_service || `Section #${srv.id_service}`);
+      sel.add(new Option(label, String(srv.id_service)));
+    }
+    sel.value = currentService;
+  }
+
   const types = data.types_positions || [];
   const modalTypeSel = document.getElementById("mgr-modal-type");
   if (modalTypeSel) {
@@ -381,7 +422,7 @@ export function renderPlanningTable(data, state, ctxMenu, onSelectContext) {
     tbody.innerHTML = `
       <tr>
         <td colspan="${days.length + 1}" class="py-4 px-3 text-center text-slate-500">
-          Aucun agent rattaché à ce responsable.
+          Aucun agent rattaché à ce responsable ou à cette section.
         </td>
       </tr>
     `;
@@ -393,8 +434,11 @@ export function renderPlanningTable(data, state, ctxMenu, onSelectContext) {
     tr.className = "hover:bg-slate-50/70";
 
     const nameTd = document.createElement("td");
-    nameTd.className = "py-2 px-3 font-medium text-slate-800 whitespace-nowrap";
-    nameTd.textContent = `${member.nom || ""}, ${member.prenom || ""}`;
+    nameTd.className = "py-2 px-3 text-slate-800 whitespace-nowrap";
+    nameTd.innerHTML = `
+      <div class="font-medium">${escapeHtml(`${member.nom || ""}, ${member.prenom || ""}`)}</div>
+      <div class="text-[10px] text-slate-500">${escapeHtml(member.nom_service || "Non affecté")}</div>
+    `;
     tr.appendChild(nameTd);
 
     for (const d of days) {
@@ -472,7 +516,14 @@ export function renderPendingRequests(requests, state, onDecision) {
   for (const request of requests) {
     const row = document.createElement("tr");
     const dates = request.date_debut === request.date_fin ? request.date_debut : `${request.date_debut} → ${request.date_fin}`;
-    for (const value of [`${request.nom || ""}, ${request.prenom || ""}`, request.type_libelle || request.code_type || "", dates, request.statut_global || ""]) {
+    const stepLabel = Number(request.etape_courante) >= 2 ? " (Étape N+2)" : " (Étape N+1)";
+    const statusText = `${request.statut_global || ""}${request.statut_global === "EN_ATTENTE" ? stepLabel : ""}`;
+    for (const value of [
+      `${request.nom || ""}, ${request.prenom || ""}`,
+      request.type_libelle || request.code_type || "",
+      dates,
+      statusText,
+    ]) {
       const cell = document.createElement("td");
       cell.className = "py-2 px-3 text-slate-700";
       cell.textContent = value;

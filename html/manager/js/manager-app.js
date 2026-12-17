@@ -18,11 +18,12 @@ import {
   renderTeamList,
   renderTilesSettings,
   switchNav,
-} from "./manager-views.js?v=5";
+} from "./manager-views.js?v=7";
 
 const today = toLocalIsoDate(new Date());
 const state = {
   startDate: getMondayIso(today),
+  serviceId: "",
   data: null,
   session: null,
   contextTarget: null,
@@ -63,6 +64,27 @@ async function api(path, options = {}) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.detail || `Erreur HTTP ${response.status}`);
   return payload;
+}
+
+function hasAdminAccess(source) {
+  const user = source?.user || source || {};
+  const roleCode = String(user?.role?.code_role || user?.code_role || "")
+    .trim()
+    .toUpperCase();
+  return (
+    roleCode === "ADMIN" ||
+    Boolean(user?.acces_admin) ||
+    Boolean(user?.role?.acces_admin)
+  );
+}
+
+function updateAdminSwitchButton(source) {
+  const button = document.getElementById("btn-switch-admin");
+  if (!button) return;
+
+  const canAccessAdmin = hasAdminAccess(source);
+  button.classList.toggle("hidden", !canAccessAdmin);
+  button.classList.toggle("inline-flex", canAccessAdmin);
 }
 
 function feedback(message, isError = false, target = "#manager-feedback") {
@@ -139,6 +161,7 @@ async function loadSession() {
   state.tiles = loadTilesConfig(state.currentLogin);
   const switchButton = document.getElementById("btn-switch-agent");
   if (switchButton) switchButton.href = "/dashboard/agent";
+  updateAdminSwitchButton(payload);
   renderIdentityBanner(state);
   applyTilesLayout(state);
 }
@@ -184,8 +207,14 @@ async function decideRequest(idPosition, action) {
 async function loadDashboard() {
   clearFeedback();
   try {
-    const data = await api(`/api/manager/dashboard?start_date=${encodeURIComponent(state.startDate)}`);
+    const params = new URLSearchParams({ start_date: state.startDate });
+    if (state.serviceId) params.set("service_id", state.serviceId);
+    const data = await api(`/api/manager/dashboard?${params.toString()}`);
     state.data = data;
+    updateAdminSwitchButton(data.user || state.session);
+    if (data.selected_service_id != null) {
+      state.serviceId = String(data.selected_service_id);
+    }
     renderIdentityBanner(state);
     renderKpis(data.kpis, data);
     renderSelects(data, state);
@@ -193,7 +222,7 @@ async function loadDashboard() {
       state.contextTarget = target;
     });
     renderPendingRequests(data.pending_requests, state, decideRequest);
-    renderRationnaire(data.rationnaire_s1 || []);
+    renderRationnaire(data.rationnaire_s1 || [], data, state);
     if (state.activeNav === "team") renderTeamList(data.team_members || []);
     await loadPlaces();
     if (data.suppleance_en_cours?.delegated) {
@@ -209,6 +238,20 @@ function bindEvents() {
     button.addEventListener("click", () => {
       switchNav(button.dataset.nav || "dashboard", state);
     });
+  });
+
+  for (const selector of ["#mgr-filter-service", "#mgr-team-filter-service"]) {
+    document.querySelector(selector)?.addEventListener("change", async (event) => {
+      state.serviceId = event.target.value || "";
+      await loadDashboard();
+    });
+  }
+
+  document.addEventListener("change", async (event) => {
+    if (event.target?.id === "mgr-rationnaire-filter-service") {
+      state.serviceId = event.target.value || "";
+      await loadDashboard();
+    }
   });
 
   document.getElementById("btn-save-tiles")?.addEventListener("click", () => {
@@ -237,7 +280,9 @@ function bindEvents() {
     const status = document.getElementById("manager-rationnaire-export-feedback");
     button.disabled = true;
     try {
-      const response = await fetch(`/api/manager/rationnaire/export?format=${encodeURIComponent(format)}`, {
+      const exportParams = new URLSearchParams({ format });
+      if (state.serviceId) exportParams.set("service_id", state.serviceId);
+      const response = await fetch(`/api/manager/rationnaire/export?${exportParams.toString()}`, {
         credentials: "same-origin", cache: "no-store",
       });
       if (!response.ok) {
@@ -459,9 +504,18 @@ function bindEvents() {
     const button = document.getElementById("btn-apply-bulk");
     button.disabled = true;
     try {
+      const visibleIds = state.serviceId
+        ? (state.data?.team_members || []).map((m) => Number(m.id_agent)).filter(Boolean)
+        : [];
       const result = await api("/api/manager/planning/bulk", {
         method: "POST",
-        body: JSON.stringify({ date_debut: start, date_fin: end, code_type: code, emplacement: location || null }),
+        body: JSON.stringify({
+          id_agents: visibleIds,
+          date_debut: start,
+          date_fin: end,
+          code_type: code,
+          emplacement: location || null,
+        }),
       });
       const createdCount = Number(result.count || 0);
       const cancelledCount = Number(result.cancelled_count || 0);

@@ -1,6 +1,15 @@
 <!-- Vue Mon équipe / Gestion des remplacements -->
 <section id="section-team" class="hidden bg-white border border-marianne-border rounded p-4 space-y-3">
-  <h3 id="manager-team-title" class="text-base font-bold text-slate-800 border-b border-marianne-border pb-2">Mon équipe</h3>
+  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-marianne-border pb-2">
+    <h3 id="manager-team-title" class="text-base font-bold text-slate-800">Mon équipe</h3>
+    <select
+      id="mgr-team-filter-service"
+      aria-label="Filtrer l'équipe par section"
+      class="text-xs rounded border border-marianne-border bg-white px-2.5 py-1 text-slate-700"
+    >
+      <option value="">Toutes les sections</option>
+    </select>
+  </div>
   <div id="manager-team-list" class="divide-y divide-slate-200 text-xs"></div>
 </section>
 

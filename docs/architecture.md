@@ -69,7 +69,7 @@ La recommandation actuelle est une base active sur disque local du serveur appli
 
 L'application sépare l'identité fournie par l'environnement (`IdentityProvider`) de la session applicative. Le fournisseur de développement est strictement conditionné à un environnement de développement, à une option explicite et à une origine loopback.
 
-Le fournisseur Windows de production n'est pas encore validé en conditions réelles. Il faut terminer le POC SSPI ou IIS Windows Authentication et vérifier le canal de confiance avant déploiement.
+Le fournisseur Windows de production n'est pas encore validé en conditions réelles. La cible de POC est une passerelle ASP.NET Core/Kestrel autonome utilisant Windows Negotiate/Kerberos, sans IIS. Kestrel terminera HTTPS et relaiera vers FastAPI lié à `127.0.0.1`. Un assertion signé sera vérifié par un `IdentityProvider` dédié ; les en-têtes d'identité fournis par le navigateur seront supprimés. Le runtime .NET sera embarqué dans le package (*self-contained*) et ne nécessitera pas d'installation sur le serveur. Le SPN, le compte de service, la version Windows Server et le comportement des navigateurs restent à valider.
 
 ## Principes de déploiement
 
@@ -80,3 +80,7 @@ Le fournisseur Windows de production n'est pas encore validé en conditions rée
 - Sauvegardes testées et restaurables, distinctes de la base active.
 - Aucun secret, identifiant SMB ou chemin personnel dans le dépôt.
 - Packaging autonome à valider sur une machine Windows propre ; ne pas supposer qu'il est déjà finalisé.
+
+## Cible de déploiement portable Windows Server
+
+La cible proposée est détaillée dans [deployment-portable.md](deployment-portable.md). Le partage `P:\\PlanningGenie` fournit le lanceur `index.html`, qui redirige vers l'origine HTTPS de FastAPI ; il ne sert pas directement les appels API et ne contient pas la base active. FastAPI, son runtime Python embarqué et SQLite résident sur le serveur Windows membre du domaine. SQLite reste sur disque local NTFS. Le backend sera lancé par un mécanisme Windows natif, avec un compte de service dédié. L'authentification AD réelle reste à prototyper : l'identité du processus Python ne représente pas celle du navigateur.

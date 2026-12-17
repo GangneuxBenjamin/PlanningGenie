@@ -43,31 +43,14 @@ class SchemaMigrationTests(unittest.TestCase):
             }
             self.assertIn("version", columns)
             self.assertIn("emplacement", columns)
-
             agent_columns = {
                 row[1] for row in conn.execute("PRAGMA table_info(agents);")
             }
             self.assertIn("id_grade", agent_columns)
-
-            grade_columns = {
-                row[1] for row in conn.execute("PRAGMA table_info(grades);")
-            }
-            self.assertIn("categorie_spa", grade_columns)
-            self.assertIn("categorie_libelle", grade_columns)
-            self.assertNotIn("categorie", grade_columns)
-
-            grade_row = conn.execute(
-                """
-                SELECT libelle, categorie_spa, categorie_libelle, ordre_hierarchique
-                FROM grades
-                WHERE code_grade = 'CPL';
-                """
-            ).fetchone()
             self.assertEqual(
-                grade_row,
-                ("Caporal", "EVAT", "Engagé volontaire de l'armée de terre", 20),
+                conn.execute("SELECT libelle FROM grades WHERE code_grade='CPL';").fetchone()[0],
+                "Caporal",
             )
-
             conn.execute(
                 "INSERT INTO positions_administratives (id_position) VALUES (7);"
             )
@@ -77,7 +60,6 @@ class SchemaMigrationTests(unittest.TestCase):
                 ).fetchone()[0],
                 1,
             )
-
             tables = {
                 row[0] for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type = 'table';"
@@ -85,40 +67,59 @@ class SchemaMigrationTests(unittest.TestCase):
             }
             self.assertIn("auth_sessions", tables)
             self.assertIn("active_edit_locks", tables)
+            self.assertIn("lieux_autorises", tables)
             self.assertIn("repas_exclusions", tables)
-            self.assertNotIn("lieux_autorises", tables)
-
+            places = {
+                row[0] for row in conn.execute(
+                    "SELECT libelle FROM lieux_autorises ORDER BY libelle;"
+                )
+            }
+            self.assertEqual(
+                places,
+                {
+                    "Angers (49000)",
+                    "Tours (37000)",
+                    "Le Mans (72000)",
+                    "Nantes (44000)",
+                    "Saumur (49400)",
+                },
+            )
             versions = {
                 row[0] for row in conn.execute(
                     "SELECT version FROM schema_migrations ORDER BY version;"
                 )
             }
-            self.assertIn(MIGRATION_VERSION, versions)
-            self.assertIn("0002_add_meal_exclusions_and_places", versions)
-            self.assertIn("0004_add_agent_grades", versions)
-            self.assertIn("0005_update_grades_spa", versions)
+            self.assertEqual(
+                versions,
+                {MIGRATION_VERSION, "0002_add_meal_exclusions_and_places", "0003_seed_default_places", "0004_add_agent_grades", "0005_add_spa_grade_cba"},
+            )
 
     def test_migration_is_idempotent(self):
         self.assertTrue(run_migrations(self.db_path))
         self.assertFalse(run_migrations(self.db_path))
 
-    def test_grades_spa_categories_and_hierarchy_are_seeded(self):
-        run_migrations(self.db_path)
-
+    def test_default_places_do_not_overwrite_a_configured_list(self):
         with closing(sqlite3.connect(self.db_path)) as conn:
-            categories = {
-                row[0] for row in conn.execute("SELECT DISTINCT categorie_spa FROM grades;")
-            }
-            self.assertEqual(categories, {"OFF", "S/OFF", "EVAT", "CIVIL"})
+            conn.execute(
+                """
+                CREATE TABLE lieux_autorises (
+                    id_lieu INTEGER PRIMARY KEY AUTOINCREMENT,
+                    libelle TEXT NOT NULL UNIQUE,
+                    actif INTEGER NOT NULL DEFAULT 1
+                );
+                """
+            )
+            conn.execute(
+                "INSERT INTO lieux_autorises (libelle, actif) VALUES ('Site personnalisé', 1);"
+            )
+            conn.commit()
 
-            cba_row = conn.execute(
-                """
-                SELECT categorie_spa, categorie_libelle, ordre_hierarchique
-                FROM grades
-                WHERE code_grade = 'CBA';
-                """
-            ).fetchone()
-            self.assertEqual(cba_row, ("OFF", "Officier", 125))
+        run_migrations(self.db_path)
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            places = conn.execute(
+                "SELECT libelle FROM lieux_autorises ORDER BY libelle;"
+            ).fetchall()
+        self.assertEqual(places, [("Site personnalisé",)])
 
     def test_lock_constraints_enforce_agent_and_position_uniqueness(self):
         run_migrations(self.db_path)

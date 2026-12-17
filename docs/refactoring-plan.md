@@ -333,7 +333,7 @@ Fichiers concernés : `tests/test_manager_delegations_http.py`, `docs/refactorin
 
 - L'import CSV des agents existe et exige `login_windows`, `nom` et `prenom` ; le grade est optionnel. Le bouton d'export Admin était sans gestionnaire et son libellé indiquait à tort « Plannings ».
 - Le CSV agents exporté reprend désormais les champs importables et permet un aller-retour testé.
-- Décisions utilisateur : CSV et XLSX sont requis pour SPA et rationnaire ; les sorties XLSX conservent les modèles fournis. Le rationnaire couvre les deux semaines consécutives à partir du lundi suivant et applique la règle repas actuelle à chacun des 14 créneaux, avec une exclusion non-mangeant valable toute la journée.
+- Décisions utilisateur : CSV et XLSX sont requis pour SPA et rationnaire ; les sorties XLSX conservent la mise en forme des modèles fournis. Le rationnaire exporte une seule semaine à partir du lundi suivant et applique la règle repas actuelle aux 14 créneaux de cette semaine, avec une exclusion non-mangeant valable toute la journée.
 - Décisions utilisateur : le SPA exporté par Admin inclut tous les agents actifs ; celui du Manager se limite à son équipe ; les réservistes non identifiables sont omis. Les catégories par grade doivent rester facilement modifiables. Les en-têtes jaunes utilisent `DGF-CDT G7` et le code section/service du périmètre, avec date/semaine calculées.
 - Décision utilisateur : un champ CSV d'agent vide conserve la valeur existante ; une nouvelle ligne sans rôle crée un rôle AGENT, sans service ni responsable N+1.
 - Le CSV agent applique maintenant ces valeurs par défaut/conservation ; un test couvre le rôle par défaut et la conservation des champs optionnels.
@@ -353,7 +353,7 @@ Fichiers concernés : `tests/test_manager_delegations_http.py`, `docs/refactorin
 - [x] Nettoyer le modèle embarqué des valeurs d'exemple et métadonnées personnelles ; ajouter le grade CBA du modèle par migration.
 - [x] Tester import/export CSV et XLSX, aller-retour, agrandissement du tableau, périmètres, configuration Admin et rejet atomique d'un agent absent.
 
-**Rationnaire — implémenté :** Admin exporte tous les agents actifs en CSV/XLSX et importe les deux formats de façon atomique ; Manager exporte uniquement son équipe. Les exports portent sur les deux semaines à compter du lundi suivant et appliquent la même règle de repas sur les 14 créneaux, avec exclusion non-mangeant valable toute la journée. Le CSV est combiné et identifie chaque semaine. L'import ne crée aucun agent : les lignes sont rapprochées par nom et grade, les jours 0/0 créent une exclusion, 1/1 la retirent, les paires vides conservent l'état, et toute paire contradictoire ou tout agent absent/ambigu fait rejeter le fichier entier. Le classeur reprend le modèle fourni et ses formules. Les modifications d'exclusion sont auditées. Les tests couvrent les deux formats, les droits, l'atomicité et l'agrandissement du modèle.
+**Rationnaire — implémenté :** Admin exporte tous les agents actifs en CSV/XLSX et importe les deux formats de façon atomique ; Manager exporte uniquement son équipe. Les exports CSV et XLSX portent sur la seule semaine à compter du lundi suivant (une ligne par agent en CSV, un onglet hebdomadaire dans le classeur XLSX). Le modèle XLSX fourni reste la base de mise en forme ; l'onglet de la seconde semaine est retiré à l'export. Les deux formats appliquent la même règle de repas, avec exclusion non-mangeant valable toute la journée. L'import CSV et XLSX accepte le nouveau format d'une semaine ainsi que les anciens fichiers/classeurs de deux semaines. L'import ne crée aucun agent : les lignes sont rapprochées par nom et grade, les jours 0/0 créent une exclusion, 1/1 la retirent, les paires vides conservent l'état, et toute paire contradictoire ou tout agent absent/ambigu fait rejeter le fichier entier. Le classeur reprend le modèle fourni et ses formules. Les modifications d'exclusion sont auditées. Les tests couvrent les deux formats, les droits, l'atomicité et l'agrandissement du modèle.
 
 
 **Validation du lot agents/SPA/rationnaire (16 décembre 2026) :** la suite complète et les vérifications de syntaxe JavaScript sont consignées dans `docs/validation.md`. Le kit fictif sous `tests/fixtures/import_export_kit/` comprend aussi des CSV/XLSX d'import rationnaire valides et invalides.
@@ -361,10 +361,10 @@ Fichiers concernés : `tests/test_manager_delegations_http.py`, `docs/refactorin
 ### Lot notifications e-mail — interface Admin et planificateur configurables
 
 - [x] Générer les pièces jointes avec les exports existants : CSV rationnaire hebdomadaire ; SPA CSV et XLSX quotidien.
-- [x] Ajouter une interface Admin pour sélectionner les agents ayant une adresse e-mail, modifier les heures et envoyer un e-mail de test à une adresse saisie.
+- [x] Ajouter une interface Admin pour sélectionner les agents ayant une adresse e-mail, modifier les heures, choisir le jour hebdomadaire du rationnaire et envoyer un e-mail de test à une adresse saisie.
 - [x] Protéger les routes de lecture, modification et test par le contrôle Admin côté serveur ; auditer les changements et essais.
 - [x] Ajouter un transport SMTP configurable, un mode `--dry-run` et des tests avec transport simulé.
-- [x] Ajouter une tâche Windows légère qui vérifie chaque minute les heures configurables (SPA quotidien, rationnaire le mercredi) et évite les doubles envois le même jour.
+- [x] Ajouter une tâche Windows légère qui vérifie chaque minute les horaires configurables (SPA quotidien, rationnaire un jour hebdomadaire configurable, mercredi par défaut) et évite les doubles envois le même jour.
 - [ ] Renseigner l'adresse du relais et l'expéditeur fournis par l'équipe informatique, puis vérifier une livraison réelle.
 - [ ] Enregistrer la tâche sur le serveur cible avec le compte de service et contrôler le premier déclenchement.
 
@@ -378,9 +378,351 @@ La configuration des destinataires et horaires est conservée en JSON dans `para
 ### Clôture de la branche `feature/local-work-review` — 16 décembre 2026
 
 - [x] Correction du répertoire de travail de la tâche Windows planifiée afin de permettre l'import du module `jobs` quel que soit le répertoire de démarrage du Planificateur de tâches.
-- [x] Restriction de l'import rationnaire aux deux semaines exactes commençant le lundi suivant ; ajout d'un test HTTP de rejet des périodes non conformes.
+- [x] Historique : l'import rationnaire avait été restreint aux deux semaines exactes commençant le lundi suivant ; l'évolution décrite ci-dessus accepte désormais le CSV hebdomadaire et conserve la compatibilité des anciens CSV à deux semaines.
 - [x] Incrément du cache-busting de `manager-views.js` (`v=6`).
 - [x] Suite complète communiquée par l'utilisateur : 164 tests OK.
 - [x] Contrôles de syntaxe JavaScript et PowerShell confirmés OK.
 - [x] Recettes navigateur des fonctionnalités d'import/export et de configuration des notifications confirmées OK.
 - [ ] Livraison SMTP réelle et enregistrement de la tâche sur le serveur de production, en attente des paramètres et validations de l'équipe informatique.
+
+
+### Évolution des imports de masse et exports rationnaire hebdomadaires
+
+- [x] Limiter les exports CSV et XLSX rationnaire à la seule semaine suivant la date courante ; conserver les anciens imports XLSX à deux semaines.
+- [x] Accepter à l'import CSV rationnaire le nouveau format d'une semaine et conserver la compatibilité avec les anciens CSV de deux semaines.
+- [x] Permettre la sélection de plusieurs fichiers dans les trois parcours d'import Admin : agents CSV, SPA CSV/XLSX et rationnaire CSV/XLSX.
+- [x] Traiter chaque sélection comme une seule opération atomique : validation de tous les fichiers, contrôles croisés entre fichiers, puis application dans une transaction unique.
+- [x] Identifier le fichier et la ligne dans les erreurs de validation ; rejeter les doublons détectés entre fichiers.
+- [x] Limiter chaque sélection à 20 fichiers et 50 Mo cumulés ; conserver les plafonds individuels existants (5 Mo par CSV agents, 10 Mo par fichier SPA/rationnaire).
+- [ ] Vérifier localement les tests HTTP et la recette navigateur des trois imports multi-fichiers.
+
+### Nouveau chantier — déploiement portable Windows Server / Active Directory
+
+**Branche dédiée :** `architecture/portable-windows-server` (créée depuis `main`). Le cadrage détaillé est dans [deployment-portable.md](deployment-portable.md).
+
+- [x] Confirmer Windows Server membre du domaine AD et port HTTPS interne disponible.
+- [x] Confirmer que Python sera embarqué dans l'environnement applicatif plutôt qu'installé sur les postes.
+- [x] Définir le partage `P:\\PlanningGenie\\index.html` comme lanceur redirigeant vers l'application HTTPS centrale.
+- [x] Ajouter un modèle HTML autonome et un script PowerShell de configuration du lanceur, sans URL d'environnement inventée.
+- [x] Maintenir FastAPI et SQLite ; base active prévue sur disque local NTFS du serveur.
+- [x] Définir un package serveur portable et le démarrage via un mécanisme natif Windows comme cible, sans considérer le packaging comme déjà réalisé.
+- [x] Ajouter les scripts de construction du runtime Python embeddable, de démarrage HTTPS Uvicorn et d'enregistrement/arrêt de la tâche Windows (prototype non encore exécuté).
+- [ ] Confirmer URL HTTPS stable, certificat et format de clé privée, port et DNS/IP auprès de l'informatique.
+- [ ] Exécuter et valider le prototype runtime/démarrage sur Windows x64 propre ; vérifier notamment le cycle de vie du processus enfant via le Planificateur de tâches.
+- [ ] Prototyper une passerelle ASP.NET Core/Kestrel autonome (*self-contained*, runtime .NET embarqué) avec Windows Negotiate/Kerberos ; Kestrel sera le point d'entrée HTTPS et relaiera vers FastAPI lié à `127.0.0.1`.
+- [ ] Ajouter un `IdentityProvider` FastAPI vérifiant un assertion signé transmis par la passerelle ; supprimer les en-têtes entrants homonymes et interdire l'accès réseau direct à Uvicorn.
+- [ ] Valider SPN, compte de service, navigateur, Kerberos/NTLM autorisé et version Windows Server ; ne jamais utiliser `USERNAME` / `getpass` du processus serveur comme identité utilisateur.
+- [ ] Auditer les transactions SQLite sous charge, notamment `get_current_agent` qui utilise actuellement `connect(immediate=True)` pour chaque validation de session.
+- [ ] Exécuter un test représentatif de plus de 50 utilisateurs, puis tester sauvegarde/restauration et redémarrage.
+
+Aucun changement du code applicatif, du schéma SQLite ou du mode journal n'est inclus dans ce lot de cadrage. `main` n'est pas modifiée et aucune fusion n'est réalisée.
+
+
+## 6. Chantier portable Windows Server — profils de compatibilité
+
+Branche dédiée : `architecture/portable-windows-server`.
+
+### Lot P1 — détection et catalogue des profils
+
+- [x] Créer `deployment/profiles/windows-server-profiles.json` avec des profils explicites pour Windows Server 2016, 2019, 2022 et 2025 x64.
+- [x] Déclarer le socle initial Python 3.14 et .NET 10 autonome `win-x64`, sans dupliquer les runtimes tant qu'aucune différence technique ne le justifie.
+- [x] Créer `deployment/scripts/Get-PlanningGenieDeploymentProfile.ps1` pour détecter le build via CIM, contrôler x64 et sélectionner le profil.
+- [x] Ajouter un mode `-TargetVersion` réservé à la simulation depuis une machine de préparation.
+- [x] Refuser les Windows clients, architectures non x64 et builds non catalogués ; ne pas sélectionner silencieusement un profil de repli.
+- [ ] Exécuter le script sous Windows PowerShell 5.1 sur les versions cibles et confirmer les builds exacts rencontrés dans l'infrastructure.
+- [ ] Raccorder le profil au futur script de préparation/installation du package, puis aux variantes de publication Python/.NET si les tests démontrent qu'elles sont nécessaires.
+- [ ] Qualifier sur chaque version la passerelle Kestrel, Negotiate/Kerberos, les dépendances natives Python, le certificat et le cycle de vie du service.
+
+Le catalogue décrit des cibles de packaging ; il ne certifie pas à lui seul l'environnement. Le script de détection est en lecture seule et ne configure ni Windows, ni AD, ni service, ni pare-feu. Aucun changement de `main`, de base SQLite ou de données n'est inclus.
+
+
+### Lot P2 — runtime Python associé au profil
+
+- [x] Ajouter `-DeploymentProfilePath` à `Build-PortableRuntime.ps1`.
+- [x] Vérifier le schéma, la version Windows Server, l'identifiant du profil, l'architecture x64, la cible .NET autonome et le mode de sélection.
+- [x] Vérifier que Python de préparation et runtime embeddable correspondent à la ligne Python du profil.
+- [x] Écrire `deployment-profile.json` et compléter `runtime-manifest.txt` dans le runtime construit.
+- [x] Conserver la construction générique existante lorsque le paramètre profil n'est pas fourni.
+- [ ] Contrôler la syntaxe PowerShell et exécuter une construction réelle avec le profil simulé 2022 ; vérifier les métadonnées produites.
+- [ ] Tester le rejet d'un profil incompatible (par exemple Python 3.13 face à un profil 3.14) sans remplacer un runtime existant.
+
+
+### Chantier portable Windows Server — lot P2 validé
+
+- [x] Contrôle syntaxique PowerShell de `Get-PlanningGenieDeploymentProfile.ps1` et `Build-PortableRuntime.ps1`.
+- [x] Génération du profil simulé Windows Server 2022 depuis Windows 11.
+- [x] Construction du runtime Python 3.14.11 x64 associé au profil `windows-server-2022-x64`.
+- [x] Vérification du manifeste, du profil embarqué et de l'inventaire des dépendances.
+- [x] Test d'autonomie avec PATH système minimal, sans PYTHONHOME/PYTHONPATH : imports FastAPI/Uvicorn/multipart/openpyxl et lancement de la commande Uvicorn réussis.
+- [ ] Qualification sur un véritable Windows Server 2022 ; le profil simulé ne constitue pas une preuve de compatibilité OS.
+
+### Lot P3 — passerelle Windows / Active Directory (à réaliser)
+
+1. [ ] Créer une passerelle ASP.NET Core/Kestrel publiée en autonome x64, avec authentification Negotiate et YARP.
+2. [ ] Terminer HTTPS sur Kestrel ; faire écouter Uvicorn uniquement sur `127.0.0.1` en HTTP.
+3. [ ] Supprimer systématiquement les en-têtes d'identité reçus du client et générer côté passerelle un assertion HMAC signé à partir de l'identité authentifiée.
+4. [ ] Ajouter dans FastAPI un `IdentityProvider` qui vérifie la signature, l'horodatage, la destination et la protection anti-rejeu avant de retourner le login.
+5. [ ] Garder le fournisseur de test uniquement en développement ; refuser tout mode de repli basé sur `USERNAME` ou `getpass` en production.
+6. [ ] Ajouter des tests de signature invalide, assertion expiré, rejeu, absence d'identité et en-têtes falsifiés ; conserver les tests de session/CSRF existants.
+7. [ ] Ajouter les scripts de publication autonome et de démarrage/arrêt/supervision adaptés à la passerelle ; ne pas réutiliser le script historique Uvicorn HTTPS direct comme cible.
+8. [ ] Compiler et tester la passerelle sur la machine de préparation, puis qualifier Kerberos/SPN, NTLM selon politique IT, certificat et navigateur sur chaque Windows Server cible.
+9. [ ] Ne déclarer aucun profil qualifié avant validation réelle sur l'OS et le domaine cibles.
+
+Garde-fous : secret HMAC hors dépôt et ACL strictes ; Uvicorn inaccessible depuis le réseau ; Kestrel point d'entrée direct pour préserver les connexions Negotiate ; aucun changement de schéma SQLite dans ce lot sans nécessité démontrée.
+
+
+### Lot P3.1 — squelette de passerelle ASP.NET Core
+
+- [x] Créer le projet `deployment/gateway/PlanningGenie.Gateway` ciblant .NET 10 et `win-x64`.
+- [x] Ajouter les dépendances Windows Negotiate et YARP.
+- [x] Configurer Kestrel HTTPS et le proxy local vers FastAPI (`127.0.0.1:8000`).
+- [x] Appliquer une politique d'autorisation par défaut, avec endpoint de santé explicitement anonyme.
+- [x] Retirer les en-têtes d'identité/assertion fournis par le client et l'en-tête Authorization avant proxy.
+- [x] Documenter restauration, compilation et publication autonome.
+- [x] Restaurer et compiler avec le SDK .NET 10.0.405 sur machine de préparation, sans avertissement.
+- [x] Publier en autonome `win-x64` dans `deployment/artifacts/gateway/win-x64`, sans avertissement.
+- [ ] Vérifier le handshake Negotiate/Kerberos et la configuration SPN sur domaine.
+- [x] Implémenter l'assertion HMAC côté passerelle et la vérification/consommation anti-rejeu persistante côté FastAPI (lot P3.2 ; tests locaux et intégration encore à exécuter).
+- [ ] Ajouter tests automatisés et recette multi-postes avant toute qualification.
+
+
+### Lot P3.2 — assertion d'identité HMAC entre passerelle et FastAPI (tests Python et publication .NET validés)
+
+**Ajustement de composition après la première suite complète :** `create_app()` distingue désormais l'absence de paramètre (composition automatique du fournisseur selon l'environnement) d'un `identity_provider=None` explicitement fourni (aucun fournisseur, notamment pour tester le contrat HTTP 503). Cela conserve l'initialisation HMAC obligatoire de l'instance de production par défaut, sans empêcher les tests d'isoler volontairement l'absence de fournisseur. La suite complète a révélé ce cas ; correction publiée et validée par une première suite complète de 180 tests. Après ajout des tests HTTP d'intégration, la suite complète a de nouveau réussi avec **185 tests OK en 23,628 s**.
+
+
+- [x] Ajouter `HmacWindowsIdentityProvider` : validation stricte des en-têtes, signature HMAC-SHA256, audience, horodatage (fenêtre 60 s), format nonce et normalisation du login AD.
+- [x] Ajouter un magasin de rejeu SQLite avec consommation atomique et persistance après redémarrage ; initialiser sa table au démarrage de FastAPI.
+- [x] Activer ce fournisseur uniquement en production lorsque le mode de développement local n'est pas actif ; refuser une clé absente, invalide ou inférieure à 32 octets.
+- [x] Ajouter au transform YARP la suppression des en-têtes fournis par le client et la création d'un assertion signé uniquement pour `POST /api/auth/login`, à partir du principal Negotiate authentifié.
+- [x] Définir l'audience commune `planninggenie-api` et la configuration du secret partagé Base64 hors dépôt.
+- [x] Ajouter des tests Python pour signature invalide, assertion expiré, audience incorrecte, nonce rejoué, en-tête dupliqué, nonce malformé et login avec caractère de contrôle.
+- [x] Exécuter les 9 tests ciblés HMAC puis la suite Python complète sur la machine de préparation : **180 tests OK** après correction de composition.
+- [x] Restaurer, compiler en Release et publier le transform C# mis à jour avec .NET 10.0.405 en autonome `win-x64` : zéro avertissement ; sortie locale `deployment/artifacts/gateway/win-x64-p3.2`.
+- [x] Ajouter un vecteur JSON HMAC fixe partagé et un helper C# utilisé par la passerelle ; le runner .NET compare la signature C# à la valeur attendue et le test Python vérifie le même vecteur.
+- [x] Exécuter le test Python ciblé : 10 tests OK, dont le vecteur commun.
+- [x] Exécuter le runner .NET : signature identique au vecteur attendu `f2f14ab521ff809fcba9f3765ac5940569de5fd3b884336a788005cc90b1d3c6`.
+- [x] Exécuter les tests HTTP d'intégration HMAC sur la machine de préparation : **29 tests OK en 3,267 s**.
+- [x] Rejouer la suite Python complète après ajout des tests d'intégration : **185 tests OK en 23,628 s**.
+- [ ] Réaliser ensuite un test de bout en bout incluant Kestrel/YARP réel ; les tests FastAPI seuls ne valident pas encore la passerelle ni Negotiate.
+- [ ] Tester les en-têtes falsifiés, assertions altérés/expirés/rejoués et les refus d'identité absente.
+- [ ] Qualifier Negotiate/Kerberos, SPN, compte de service et comportement navigateur sur le domaine et le Windows Server cible.
+
+Garde-fous : secret partagé hors dépôt et protégé par ACL ; assertion émis uniquement pour la route de login ; Uvicorn exclusivement sur loopback ; un seul worker avec SQLite locale tant que le magasin de rejeu n'est pas distribué.
+
+
+### Lot P3.3 — simulation locale d'identité Active Directory côté passerelle
+
+Le mode de développement existant dans FastAPI (DevelopmentIdentityProvider) reste inchangé : il autorise uniquement des identités applicatives prédéfinies depuis loopback, avec opt-in explicite et origine locale. Il ne simule pas le principal Windows authentifié par Kestrel.
+
+Un mode distinct vient d'être ajouté à la passerelle .NET :
+- le mode par défaut reste negotiate ;
+- le mode development exige simultanément ASPNETCORE_ENVIRONMENT=Development, PLANNINGGENIE_GATEWAY_AUTH_MODE=development et PLANNINGGENIE_GATEWAY_ALLOW_DEVELOPMENT_AUTH=true ;
+- le démarrage refuse le mode si ASPNETCORE_ENVIRONMENT ou APP_ENV vaut Production ;
+- l'identité simulée est limitée à une liste fixe de comptes CONTOSO ;
+- le handler refuse toute connexion dont l'adresse TCP distante n'est pas loopback ;
+- l'identité est matérialisée en principal ASP.NET Core authentifié, puis le transform YARP existant produit l'assertion HMAC habituelle.
+
+Ce mode n'émule pas Kerberos/NTLM, le ticket, le SPN ou le domaine Windows. Il sert à tester localement le trajet Kestrel → YARP → assertion HMAC → FastAPI. Le mécanisme FastAPI de connexion de développement reste séparé ; pour tester ce trajet HMAC, le backend doit utiliser le fournisseur HMAC avec une base isolée et une clé exclusivement réservée au test.
+
+- [x] Ajouter un handler d'identité AD fictive, limité à loopback et aux comptes de test.
+- [x] Protéger l'activation par trois opt-in et refuser explicitement tout environnement Production.
+- [x] Conserver Negotiate comme mode par défaut.
+- [x] Restaurer, compiler en Release et publier en autonome `win-x64` après ajout du handler : zéro avertissement sur Windows 11 / .NET 10.0.405.
+- [x] Tester le refus du mode en Production (ASPNETCORE_ENVIRONMENT=Production et APP_ENV=production avec les opt-in Development présents).
+- [x] Tester le démarrage Development avec les trois opt-in, un secret HMAC temporaire et un certificat PFX temporaire ; `/gateway/health` répond en HTTPS sur 8443.
+- [x] Vérifier qu'un login fictif autorisé atteint la tentative de proxy (HTTP 502 backend arrêté) et qu'un login hors liste est refusé (HTTP 401).
+- [ ] Retirer explicitement l'en-tête de sélection d'identité fictive du proxy sortant, puis reconstruire la passerelle.
+- [ ] Tester le trajet HTTPS local Kestrel/YARP → FastAPI avec assertion HMAC, Origin conforme et base isolée ; vérifier création de session et rejet du rejeu.
+- [ ] Tester le refus d'une connexion non-loopback.
+- [ ] Garder la recette Negotiate/Kerberos/SPN sur un vrai domaine comme étape distincte avant production.
+
+
+### Lot P3.4 — séparation authentification Windows / session applicative
+
+Le test de bout en bout local a confirmé que le cookie de session était bien transmis au fichier de test et correspondait au hash stocké dans SQLite, mais que `GET /api/auth/session` recevait HTTP 401. L'analyse de la passerelle a identifié la politique d'autorisation par défaut comme cause : elle imposait une authentification Windows à toutes les routes proxy, alors que les requêtes suivantes doivent être validées par la session applicative FastAPI.
+
+- [x] Confirmer que le cookie de session correspond à une session non révoquée et non expirée dans la base SQLite de test.
+- [x] Modifier la passerelle pour exiger un principal Windows authentifié uniquement sur `POST /api/auth/login`.
+- [x] Autoriser le passage des autres requêtes proxy vers FastAPI, qui conserve l'autorité sur les cookies de session, les rôles et les permissions.
+- [x] Republier la passerelle .NET P3.4 en autonome `win-x64` : compilation/publication réussie sans avertissement ni erreur ; certificat de test copié depuis P3.3.1 dans le dossier de publication P3.4 (hors dépôt).
+- [x] Démarrer Kestrel en HTTPS sur 8443 et vérifier `GET /api/auth/session` avec un cookie valide : **HTTP 200**, `authenticated=true`, profil agent et permissions restitués.
+- [x] Vérifier une requête sans cookie : **HTTP 401**, `Session applicative absente.`
+- [x] Vérifier un cookie falsifié : **HTTP 401**, `Session applicative invalide ou expirée.`
+- [x] Vérifier `POST /api/auth/login` sans identité Windows : **HTTP 401** renvoyé par Kestrel.
+- [ ] Rejouer les tests ciblés puis la suite complète après stabilisation du lot ; consigner les résultats communiqués par l'utilisateur.
+- [ ] Répéter ces contrôles avec Windows Negotiate réel sur le domaine et le serveur cible.
+
+**Résultat du test de bout en bout local du 16 décembre 2026 :** Kestrel → YARP → FastAPI → SQLite valide correctement la session applicative. Le cookie valide est transmis au backend et le profil agent est retourné. L'absence de cookie et le cookie falsifié sont refusés par FastAPI ; un login sans principal Windows est refusé par Kestrel. La simulation CONTOSO ne remplace pas la qualification Negotiate/Kerberos, SPN, compte de service et navigateur sur un vrai domaine.
+
+Cette correction ne désactive pas l'authentification Windows au login et ne modifie ni le format des cookies, ni le schéma SQLite, ni les règles de session FastAPI.
+
+
+## Lot P4 — automatisation de l'installation Windows Server
+
+### P4.1 — contrôle préalable de préparation (première version)
+### P4.2.1 — initialisation non destructive de l'arborescence
+
+- [x] Ajouter `deployment/scripts/Initialize-PlanningGenieInstallRoot.ps1` avec aperçu par défaut et application explicite via `-Apply`.
+- [x] Exiger un chemin absolu local sur volume fixe NTFS ; refuser UNC/SMB et les collisions fichier/répertoire.
+- [x] Prévoir les répertoires app, runtime Python, gateway, configuration, données, journaux, sauvegardes et staging.
+- [x] Préserver tout répertoire déjà présent ; ne copier ni écraser aucun fichier et ne créer aucune base SQLite.
+- [x] Faire vérifier le parseur PowerShell et exécuter le mode aperçu sur Windows 11 ; les dix chemins prévus ont été affichés et validés.
+- [x] Exécuter `-Apply` sur le répertoire isolé `D:\PlanningGenie-P4.2-test` ; les répertoires ont été créés sans fichier, base SQLite, certificat, secret ou service.
+- [x] Vérifier la structure créée avec `Get-ChildItem -Recurse -Directory`.
+- [x] Tester l'idempotence : les dix répertoires existants sont reconnus `EXISTS` lors d'une seconde exécution.
+- [x] Vérifier la préservation d'un fichier témoin (`data\temoin.txt`) après une nouvelle exécution avec `-Apply` ; contenu inchangé.
+- [ ] Exécuter `-Apply` uniquement après validation du chemin cible et du plan affiché.
+
+
+- [x] Ajouter `deployment/scripts/Test-PlanningGenieProductionReadiness.ps1`, un contrôle préalable en lecture seule par défaut.
+- [x] Vérifier la détection stricte du profil Windows Server x64 (simulation explicitement marquée et jamais considérée comme prête pour la production).
+- [x] Vérifier l'adhésion au domaine, l'élévation administrateur, l'origine HTTPS et la résolution DNS.
+- [x] Vérifier les artefacts FastAPI, les imports du runtime Python portable, la publication autonome .NET et la destination YARP limitée à `127.0.0.1:8000`.
+- [x] Vérifier la présence du certificat, de la base SQLite existante sur disque fixe NTFS et la disponibilité du port HTTPS.
+- [x] Exécuter le précontrôle en simulation Windows Server 2022 depuis Windows 11 : rapport complet généré, contrôles runtime Python, imports, passerelle autonome/YARP loopback, présence PFX, SQLite locale NTFS et port TCP réussis ; simulation correctement marquée non prête pour la production. Deux défauts PowerShell de génération du rapport ont été corrigés (commits `c9c5658` et `0335ab3`).
+- [ ] Faire relire et exécuter le script sur la machine de préparation ; corriger les écarts PowerShell 5.1 avant d'ajouter des opérations d'installation.
+- [ ] Étendre le contrôle du certificat : mot de passe PFX, SAN correspondant au DNS, EKU serveur, dates et chaîne de confiance.
+- [ ] Ajouter les contrôles AD/SPN/compte de service, ACL NTFS, pare-feu, sauvegarde/restauration et supervision.
+- [ ] Construire ensuite l'installation transactionnelle, la configuration protégée du secret HMAC, le service Windows, les mises à jour et le retour arrière.
+
+Garde-fous P4 : le précontrôle ne crée pas de base SQLite, ne copie pas les artefacts, ne modifie ni service ni pare-feu, ne génère pas de secret et ne configure pas AD. Le rapport JSON est facultatif. Aucun contrôle exécuté en simulation ne peut déclarer la production prête.
+
+
+### P4.3.1 — copie contrôlée du runtime Python et de la passerelle
+
+- [x] Ajouter `deployment/scripts/Copy-PlanningGeniePortableComponents.ps1` avec aperçu par défaut et copie explicite via `-Apply`.
+- [x] Exiger un runtime Python avec manifeste/profil et une passerelle publiée contenant son exécutable et `appsettings.json`.
+- [x] Vérifier le profil x64 autonome et refuser toute destination YARP autre que `http://127.0.0.1:8000/`.
+- [x] Refuser toute destination contenant déjà des fichiers ; autoriser uniquement le dossier `gateway\\config` précréé et vide.
+- [x] Exclure explicitement `gateway\\config` de la copie afin de préserver certificats et secrets ; ne pas toucher à `app`, `config`, `data`, `logs` ou `backups`.
+- [ ] Vérifier la syntaxe et le mode aperçu sur le poste de préparation avec les artefacts Python Windows Server 2022 et la publication gateway P3.4.
+- [ ] Exécuter `-Apply` sur une arborescence de test dédiée, puis vérifier les fichiers copiés et l'absence de certificat/secret/base de données.
+- [ ] Ajouter ensuite le packaging applicatif FastAPI séparément ; ne pas copier directement la racine du dépôt.
+
+Le script ne configure ni certificat, ni secret HMAC, ni service Windows, ni pare-feu. Il ne constitue pas encore un installateur transactionnel et ne doit pas être utilisé sur un répertoire de production avant validation locale.
+
+
+**Résultat de validation locale P4.3.1 — 16 décembre 2026 :** sur Windows 11, le parseur PowerShell a accepté le script. Les sources runtime Windows Server 2022 et gateway P3.4 étaient présentes. L'aperçu a annoncé 1 563 fichiers Python et 342 fichiers gateway (hors `config`). L'application sur `D:\\PlanningGenie-P4.2-test` a réussi. Les vérifications utilisateur ont confirmé la présence de `python.exe`, `PlanningGenie.Gateway.exe` et `appsettings.json`, l'absence de contenu dans `gateway\\config`, et la préservation exacte du témoin `data\\temoin.txt`. La vérification cryptographique exhaustive des fichiers et l'exécution depuis l'arborescence copiée restent à faire.
+
+
+**Résultat P4.3.2 — intégrité des copies, 16 décembre 2026 :** contrôle SHA-256 local des fichiers copiés vers `D:\PlanningGenie-P4.2-test`. Python : 1 563 fichiers vérifiés, 0 erreur. Gateway : 342 fichiers vérifiés (répertoire `config` exclu), 0 erreur. Total : 1 905 fichiers, aucune absence ni différence d'empreinte. Le runtime copié n'a pas encore été exécuté ; la passerelle n'a pas été démarrée.
+
+
+**Résultat P4.3.3 — test du runtime copié, 16 décembre 2026 :** l'interpréteur exécuté depuis `D:\PlanningGenie-P4.2-test\runtime\python\python.exe` retourne Python 3.14.11 x64 et `sys.prefix` pointe vers ce runtime. Imports FastAPI, Uvicorn, multipart et openpyxl réussis. SSL opérationnel avec OpenSSL 3.5.10 ; SQLite 3.50.4. Le test a été exécuté sans démarrer l'application ni la gateway.
+
+
+**P4.3.4/P4.3.5 — inspection statique de la gateway copiée, 16 décembre 2026 :** `appsettings.json` confirme Kestrel HTTPS sur `0.0.0.0:8443`, certificat attendu sous `config/gateway.pfx`, YARP vers `http://127.0.0.1:8000/` et audience `planninggenie-api`. Le dossier `gateway\config` est vide, comme prévu par l'exclusion de copie. `AllowedHosts` vaut `*` et devra être restreint au DNS approuvé avant production. Aucun environnement `PLANNINGGENIE_*` n'était défini dans la session PowerShell. Le scan de fichiers sensibles n'a trouvé aucun certificat ou fichier de secret ; la seule correspondance est `Microsoft.Extensions.Configuration.UserSecrets.dll`, bibliothèque .NET normale. Le répertoire `config` de l'installation est également vide. Gateway non démarrée.
+
+
+## Mise à jour du 16 décembre 2026 — validation locale P4.4 et sécurité HTTP
+
+- [x] Démarrer ensemble le runtime Python portable, FastAPI/Uvicorn sur loopback et la passerelle .NET autonome en HTTPS sur l'installation isolée.
+- [x] Exécuter les groupes AUTH HTTP, contrat authentification/CSRF, signatures HMAC/anti-rejeu et sessions/expiration : quatre groupes terminés avec ExitCode 0.
+- [x] Recette E2E session/CSRF : connexion 200, session 200, refus logout sans CSRF 403, session maintenue 200, refus avec faux CSRF 403, session maintenue 200, logout valide 200, session révoquée 401 (8 contrôles).
+- [x] Recette E2E routes métier : création position sans CSRF 403, modification couleur sans CSRF 403, suppression couleur sans CSRF 403, origine étrangère avec CSRF valide 403, session maintenue 200, logout 200, session révoquée 401, en plus de la connexion 200 (8 contrôles).
+- [ ] Qualifier l'authentification Windows Negotiate/Kerberos sur un serveur membre du domaine et des postes clients réels.
+- [x] Implémenter et tester en simulation les contrôles PFX (clé privée, validité, EKU serveur, SAN DNS, chaîne et protection par mot de passe) : SAN `localhost` reconnu, certificat PASS, chaîne auto-signée WARN et PFX sans mot de passe WARN ; `failedRequiredChecks=0`, `simulation=True`, `productionReady=False`.
+- [ ] Obtenir et valider le certificat de production (SAN DNS réel, EKU serveur, validité, chaîne approuvée), puis définir la protection de la clé privée et du PFX.
+- [ ] Restreindre `AllowedHosts` au DNS réel ; valider DNS, SPN, compte de service, ACL NTFS, pare-feu, sauvegarde/restauration, supervision et charge.
+
+Ces tests ont été exécutés sur Windows 11 avec profil Windows Server 2022 simulé, certificat auto-signé localhost et identité fictive strictement loopback. Ils ne constituent pas une qualification de production ni une validation Kerberos/SPN. Le certificat et les secrets de test sont temporaires et ne doivent pas être réutilisés.
+
+## Mise à jour du 16 décembre 2026 — P4.5, qualification du certificat HTTPS
+
+Le script `deployment/scripts/Test-PlanningGenieProductionReadiness.ps1` a été étendu pour charger le PFX et contrôler la clé privée, les dates de validité, l'EKU Server Authentication, le SAN DNS face à l'hôte de `PublicOrigin`, la chaîne de confiance et la protection du PFX par mot de passe fourni via `Kestrel__Endpoints__Https__Certificate__Password`. Le secret n'est jamais inclus dans le rapport. L'analyse SAN lit les valeurs DNS dans l'extension DER, sans dépendre de la langue de Windows.
+
+En simulation, un certificat auto-signé/non approuvé et un PFX sans mot de passe génèrent des avertissements ; en mode réel ces conditions sont bloquantes. La validation PowerShell et les essais fonctionnels de ces nouveaux contrôles restent à exécuter localement. `AllowedHosts: *` dans la configuration Gateway reste à restreindre au DNS approuvé avant production. Aucun changement n'a été apporté au certificat local, à l'installation de test, aux secrets ou aux processus.
+
+
+
+### P4.6 — audit de confinement réseau interne (16 décembre 2026)
+
+- [x] Confirmer la contrainte : aucun accès Internet ni service tiers requis à l'exécution ; aucun DNS applicatif dédié ; accès prévu via le nom réseau existant du serveur Windows.
+- [x] Inspecter les pages principales : cinq pages chargent actuellement Tailwind via cdn.tailwindcss.com (index, agent, admin, manager, délégations). C'est une dépendance Internet bloquante à supprimer.
+- [x] Vérifier les scripts JS principaux examinés : appels API relatifs à la même origine ; aucun endpoint HTTP externe observé dans cet échantillon.
+- [x] Vérifier le lanceur : redirection HTTPS, aucun fetch depuis file:// ; validation actuelle de l'URL limitée à la syntaxe HTTPS.
+- [x] Vérifier Gateway : Kestrel 0.0.0.0:8443, YARP FastAPI sur 127.0.0.1:8000, AllowedHosts=* à restreindre au nom machine réel.
+- [x] Identifier SMTP configurable comme flux potentiellement externe tant qu'un relais interne n'est pas imposé.
+- [x] Distinguer pip install du script de construction (machine de préparation) de toute exécution sur le serveur ; les dépendances doivent être préassemblées.
+- [x] Remplacer les cinq références Tailwind CDN identifiées par une feuille CSS compilée et distribuée localement ; préserver les palettes Marianne par variables CSS. Validation visuelle/fonctionnelle encore en attente.
+- [ ] Restreindre la configuration du lanceur à l'adresse interne autorisée et utiliser le nom réseau existant du serveur, sans créer de DNS applicatif.
+- [ ] Restreindre AllowedHosts au nom machine réellement utilisé après relevé sur le serveur cible ; aligner certificat SAN et APP_PUBLIC_ORIGIN.
+- [ ] Imposer un relais SMTP interne approuvé ou désactiver les notifications tant qu'il n'est pas configuré.
+- [ ] Réaliser une recherche exhaustive de destinations externes dans tout le dépôt, puis une recette réseau isolée avec journalisation des connexions sortantes.
+- [ ] Définir les règles pare-feu minimales : entrée depuis les sous-réseaux internes autorisés ; sortie Internet bloquée ; flux internes AD/DNS et relais SMTP explicitement autorisés si requis.
+
+L'audit est statique et ciblé ; il ne prouve pas encore l'absence exhaustive de trafic sortant. Aucun changement de code d'exécution, de certificat, de pare-feu, de DNS, de service ou de données n'a été effectué dans ce lot.
+
+
+
+### P4.7 — préparation du frontend hors ligne (17 décembre 2026)
+
+- [x] Ajouter une configuration Tailwind CLI 3.4.17 commune avec palettes Marianne par variables CSS.
+- [x] Ajouter une feuille d'entrée Tailwind.
+- [x] Ajouter un script PowerShell de compilation réservé à la machine de préparation, avec vérification de sortie et détection des ressources réseau externes dans `url()`/`@import` (commentaires CSS ignorés).
+- [x] Documenter la sortie attendue html/assets/css/planninggenie.css et le fait que Node/npm ne sera jamais requis sur le serveur.
+- [x] Exécuter le parseur PowerShell sur le script de compilation.
+- [x] Recompiler le CSS avec le contrôle corrigé : 31 046 octets, sans ressource externe réelle détectée dans `url()`/`@import` ; le CSS est versionné (commit `7213173`).
+- [x] Lier le CSS local dans les cinq pages et retirer leurs scripts CDN Tailwind ; conserver les palettes distinctes par variables CSS.
+- [x] Revue statique des modules JavaScript et fragments HTML : les classes dynamiques examinées sont présentes sous forme de chaînes littérales dans les sources et couvertes par les motifs de scan Tailwind (`html/**/*.{html,js}`). Vérification ciblée de sélecteurs de navigation, grilles, badges, couleurs et états interactifs dans le CSS compilé.
+- [x] Vérifier visuellement et fonctionnellement les cinq pages ainsi que les fragments et classes générés dynamiquement ; recette confirmée bonne par l'utilisateur le 17 décembre 2026.
+- [ ] Tester l'application avec accès Internet bloqué et contrôler les connexions sortantes.
+
+Le pipeline et la feuille CSS sont publiés. Les cinq pages identifiées ne chargent plus Tailwind depuis le CDN. La recette visuelle et fonctionnelle est validée ; la preuve d'autonomie hors ligne reste en attente du test distinct avec accès Internet bloqué.
+
+
+#### Complément — recette réseau sans administrateur (17 décembre 2026)
+
+- [x] Recette des cinq pages dans une instance Edge isolée utilisant un proxy local inaccessible, avec exceptions localhost ; confirmation utilisateur positive.
+- [x] Observation en lecture seule des connexions TCP établies des processus Uvicorn/reloader pendant 60 secondes de navigation : aucune destination publique observée.
+- [x] Revue statique ciblée du backend à la révision `20cab421eaf5940b12ecbfc521ce5ce8c982a1eb` : pas de client HTTP sortant générique identifié dans les modules applicatifs examinés ; SMTP via `smtplib` reste le mécanisme de sortie explicite des notifications planifiées.
+- [ ] Inspection exhaustive de tous les points d'entrée réseau, y compris UDP/DNS et dépendances transitives.
+- [ ] Test d'isolement réseau complet du backend (incluant UDP/DNS) sans privilèges administrateur, ou validation par l'administrateur du serveur de la politique sortante en production.
+
+Ces contrôles de recette ont été réalisés sans élévation de privilèges et sans modifier le pare-feu. Ils constituent des indices concordants, pas une certification complète d'absence de trafic externe. Le relais SMTP devra être interne et approuvé, ou les notifications devront rester désactivées.
+
+
+#### Audit statique étendu des communications (17 décembre 2026)
+
+- [x] Inspection ciblée des modules Python applicatifs, de la passerelle C#/.NET, des scripts de déploiement et des ressources HTML/JavaScript/CSS à la révision `6cc051a59f9d662d2857b14948b86d7d1eaeb897`.
+- [x] Aucun appel HTTP externe, WebSocket externe, script CDN ou ressource CSS distante active identifié dans les fichiers frontend examinés ; l'URL documentaire du commentaire de licence Tailwind n'est pas chargée.
+- [x] Aucun client HTTP sortant générique identifié dans les modules backend examinés. Le seul transport réseau sortant applicatif identifié est SMTP (`smtplib`), à laisser désactivé tant qu'un relais interne approuvé n'est pas fourni.
+- [x] Rappel de l'exception d'infrastructure : Negotiate/SSPI et DNS/AD peuvent communiquer avec les contrôleurs de domaine internes.
+- [ ] Examiner localement les journaux DNS accessibles sans élévation et les endpoints UDP pendant la recette.
+- [ ] Qualifier les dépendances transitives et valider la politique sortante finale sur le serveur cible.
+
+Cet audit statique n'est pas une preuve d'absence exhaustive de trafic. Les vérifications locales DNS/UDP ne doivent pas nécessiter de privilèges administrateur ; si les journaux ne sont pas activés ou accessibles, documenter cette limite plutôt que demander une élévation pour la recette.
+
+
+### Portabilité — verrouillage des dépendances et démarrage cible (17 décembre 2026)
+
+- [x] Épingler à des versions exactes les dépendances Python de production dans `requirements.txt`, à partir du runtime Python 3.14.11 x64 qualifié.
+- [x] Retirer les extras Uvicorn `standard` du runtime de production : aucun endpoint WebSocket applicatif n'a été identifié et le rechargement automatique est réservé au développement.
+- [ ] Reconstruire un runtime dans un nouveau dossier d'artefacts sans écraser le runtime de test existant ; contrôler le manifeste et les imports.
+- [ ] Exécuter la suite complète des tests et la recette fonctionnelle avec ce runtime réduit.
+- [ ] Remplacer le prototype historique `Start-PlanningGenie.ps1` (Uvicorn HTTPS direct) par un orchestrateur de production : FastAPI/Uvicorn HTTP loopback + Kestrel HTTPS/YARP, contrôle de santé, arrêt propre et journaux distincts.
+- [ ] Définir le chargement DPAPI des secrets sous l'identité du compte de service, sans secret en argument, dans `appsettings.json`, dans le dépôt ou dans une variable machine lisible par tous.
+- [ ] Valider l'exécution quotidienne des deux composants sous un compte non administrateur ; séparer clairement cette exploitation de l'installation initiale (certificat, ACL, pare-feu, tâche/service Windows).
+- [ ] Valider le cycle de vie au redémarrage du serveur, la sauvegarde/restauration SQLite, la mise à jour et le retour arrière.
+
+**État :** le verrouillage des dépendances est publié, mais la portabilité opérationnelle n'est pas déclarée terminée tant que le runtime réduit, l'orchestrateur Kestrel/Uvicorn et son cycle de vie n'ont pas été testés localement puis sur le Windows Server cible. Le script de démarrage actuel reste explicitement un prototype historique.
+
+
+- [x] Identifier et corriger l'injection du site utilisateur Python par import site dans python314._pth : le constructeur n'importe plus site, ajoute explicitement le site-packages portable et vérifie l'absence du chemin %APPDATA%.
+- [x] Reconstruire dans un nouveau dossier après ce correctif et vérifier les 17 versions, l'absence de watchfiles/websockets/httptools et l'absence du site utilisateur dans sys.path.
+
+
+### Validation de la suite complète sur dépendances verrouillées — 17 décembre 2026
+
+- [x] Reconstruire le runtime Python embeddable dans un nouveau dossier isolé après correction de `python314._pth`, puis vérifier les 17 versions épinglées, l'absence de `watchfiles`, `websockets`, `httptools` et du site utilisateur Windows dans `sys.path`.
+- [x] Préparer un espace de test séparé du dépôt de travail et installer les dépendances Python de production épinglées ainsi que `httpx==0.28.1` pour les tests HTTP.
+- [x] Exécuter `python -m unittest discover -s tests -p "test_*.py" -v` sur le worktree isolé : **185 tests réussis, 0 échec, 0 erreur**, en 20,897 secondes.
+- [x] Configurer explicitement l'origine HTTP loopback de test, le mode développement et une base SQLite par défaut dans le dossier temporaire ; les variables d'environnement ont été restaurées après exécution.
+
+**Précision de qualification :** la suite a utilisé l'interpréteur système Python 3.14.2 du poste de préparation avec les versions applicatives exactes installées dans un répertoire temporaire. Elle valide la suite contre le verrou de dépendances, mais ne constitue pas encore une exécution de la suite depuis le Python embeddable 3.14.11 lui-même. Le runtime embeddable isolé a été contrôlé séparément pour ses versions et son `sys.path`. L'orchestrateur Kestrel/Uvicorn reste à construire.
+
+
+### Validation du runtime portable — 17 décembre 2026
+
+La suite complète a été exécutée avec le Python embeddable 3.14.11 x64, en ajoutant explicitement au processus le worktree temporaire et le répertoire temporaire des dépendances de test. Les 17 dépendances applicatives correspondent aux versions exactes de `requirements.txt` ; `httpx==0.28.1` reste limité à l'environnement temporaire de test. Résultat communiqué par l'utilisateur : **185 tests exécutés, 185 réussis, 0 échec, 0 erreur, en 21,399 secondes (code retour 0)**. Le lancement utilisait `APP_ENV=development`, `APP_ALLOW_LOCAL_HTTP=true`, `APP_PUBLIC_ORIGIN=http://localhost:8001`, `APP_ENABLE_TEST_LOGIN=false` et une base SQLite temporaire. Le site utilisateur Windows n'était pas présent dans `sys.path`. Cette validation est réalisée sur Windows 11 avec le runtime portable destiné au déploiement ; elle ne remplace pas une recette sur un véritable Windows Server.

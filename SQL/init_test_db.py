@@ -48,16 +48,17 @@ def build_and_seed_db() -> None:
             roles_data,
         )
 
-        # Insère les services de test
+        # Insère les services de test (sans id_responsable dans un premier temps pour éviter la dépendance circulaire)
         services_data = [
-            ("Direction / Commandement", "DIR", None),
-            ("Section Numérique et Innovation", "SNI", 1),
-            ("Secrétariat Général", "SEC", 1),
+            ("Direction / Commandement", "DIR", None, None),
+            ("Section Numérique et Innovation", "SNI", 1, None),
+            ("Section Numérique", "NUM", 2, None),
+            ("Secrétariat Général", "SEC", 1, None),
         ]
         conn.executemany(
             """
-            INSERT OR IGNORE INTO services (nom_service, code_section, id_service_parent)
-            VALUES (?, ?, ?);
+            INSERT OR IGNORE INTO services (nom_service, code_section, id_service_parent, id_responsable)
+            VALUES (?, ?, ?, ?);
             """,
             services_data,
         )
@@ -66,6 +67,20 @@ def build_and_seed_db() -> None:
         role_ids = dict(conn.execute("SELECT code_role, id_role FROM roles;").fetchall())
         service_ids = dict(
             conn.execute("SELECT nom_service, id_service FROM services;").fetchall()
+        )
+
+        # Assure le rattachement parent/enfant si la base existait déjà
+        conn.execute(
+            "UPDATE services SET id_service_parent = ? WHERE code_section = ?;",
+            (service_ids["Direction / Commandement"], "SNI"),
+        )
+        conn.execute(
+            "UPDATE services SET id_service_parent = ? WHERE code_section = ?;",
+            (service_ids["Section Numérique et Innovation"], "NUM"),
+        )
+        conn.execute(
+            "UPDATE services SET id_service_parent = ? WHERE code_section = ?;",
+            (service_ids["Direction / Commandement"], "SEC"),
         )
 
         # Insère les agents de test (sans solde_conges / solde_rtt)
@@ -88,7 +103,7 @@ def build_and_seed_db() -> None:
                 "Paul",
                 "paul.martin@ecole-genie.local",
                 role_ids["MANAGER"],
-                service_ids["Section Numérique et Innovation"],
+                service_ids["Section Numérique"],
                 None,
                 1,
             ),
@@ -99,7 +114,7 @@ def build_and_seed_db() -> None:
                 "Jean",
                 "jean.dupont@ecole-genie.local",
                 role_ids["AGENT"],
-                service_ids["Section Numérique et Innovation"],
+                service_ids["Section Numérique"],
                 None,
                 1,
             ),
@@ -126,10 +141,23 @@ def build_and_seed_db() -> None:
             agents_data,
         )
 
-        # Rattache la hiérarchie N+1 / N+2
         agent_ids = dict(
             conn.execute("SELECT login_windows, id_agent FROM agents;").fetchall()
         )
+
+        # Affecte les responsables de service :
+        # - Tartenson -> Section Numérique et Innovation (SNI)
+        # - Martin -> Section Numérique (NUM)
+        conn.execute(
+            "UPDATE services SET id_responsable = ? WHERE code_section = ?;",
+            (agent_ids["admin_tartenson"], "SNI"),
+        )
+        conn.execute(
+            "UPDATE services SET id_responsable = ? WHERE code_section = ?;",
+            (agent_ids["p.martin"], "NUM"),
+        )
+
+        # Rattache la hiérarchie N+1 / N+2
         conn.execute(
             "UPDATE agents SET id_responsable_n1 = ? WHERE login_windows = ?;",
             (agent_ids["admin_tartenson"], "p.martin"),
@@ -256,7 +284,7 @@ def build_and_seed_db() -> None:
                     "MATIN",
                     (month_start + timedelta(days=6)).isoformat(),
                     "APRES_MIDI",
-                    "Encadrement Section Numérique et Innovation",
+                    "Encadrement Section Numérique",
                     "VALIDE",
                     1,
                     agent_ids["p.martin"],

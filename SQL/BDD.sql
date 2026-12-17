@@ -12,14 +12,6 @@ CREATE TABLE IF NOT EXISTS roles (
     acces_admin BOOLEAN DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS services (
-    id_service INTEGER PRIMARY KEY AUTOINCREMENT,
-    nom_service TEXT NOT NULL UNIQUE,
-    code_section TEXT,
-    id_service_parent INTEGER,
-    FOREIGN KEY (id_service_parent) REFERENCES services(id_service) ON DELETE SET NULL
-);
-
 CREATE TABLE IF NOT EXISTS grades (
     id_grade INTEGER PRIMARY KEY AUTOINCREMENT,
     code_grade TEXT NOT NULL UNIQUE,
@@ -56,6 +48,16 @@ CREATE TABLE IF NOT EXISTS agents (
     FOREIGN KEY (id_role) REFERENCES roles(id_role),
     FOREIGN KEY (id_service) REFERENCES services(id_service) ON DELETE SET NULL,
     FOREIGN KEY (id_responsable_n1) REFERENCES agents(id_agent) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS services (
+    id_service INTEGER PRIMARY KEY AUTOINCREMENT,
+    nom_service TEXT NOT NULL UNIQUE,
+    code_section TEXT,
+    id_service_parent INTEGER,
+    id_responsable INTEGER, -- Responsable du service (tous les agents ne le sont pas)
+    FOREIGN KEY (id_service_parent) REFERENCES services(id_service) ON DELETE SET NULL,
+    FOREIGN KEY (id_responsable) REFERENCES agents(id_agent) ON DELETE SET NULL
 );
 
 -- 3. GESTION DES SUPPLÉANCES (Délégation de droits en cas d'absence du N+1)
@@ -199,6 +201,7 @@ CREATE TABLE IF NOT EXISTS historique_audit (
 CREATE INDEX IF NOT EXISTS idx_agents_login ON agents(login_windows);
 CREATE INDEX IF NOT EXISTS idx_agents_n1 ON agents(id_responsable_n1);
 CREATE INDEX IF NOT EXISTS idx_agents_grade ON agents(id_grade);
+CREATE INDEX IF NOT EXISTS idx_services_responsable ON services(id_responsable);
 CREATE INDEX IF NOT EXISTS idx_positions_dates ON positions_administratives(date_debut, date_fin, statut_global);
 CREATE INDEX IF NOT EXISTS idx_positions_agent ON positions_administratives(id_agent);
 
@@ -248,4 +251,4 @@ CREATE TABLE IF NOT EXISTS repas_exclusions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_repas_exclusions_date
-    ON repas_exclusions(date_jour, id_agent);F
+    ON repas_exclusions(date_jour, id_agent);

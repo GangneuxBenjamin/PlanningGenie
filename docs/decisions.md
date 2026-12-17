@@ -1,6 +1,6 @@
 # Décisions et état d'architecture — PlanningGenie
 
-Dernière mise à jour : 15 décembre 2026  
+Dernière mise à jour : 16 décembre 2026  
 Branche de référence : `main`
 
 Ce document distingue les décisions déjà matérialisées dans le code, les choix d'exploitation retenus comme cible et les points qui restent à valider avant la mise en production.
@@ -88,9 +88,9 @@ Il reste à réaliser un POC sur l'environnement Windows cible, à définir le c
 - Gestion des lieux autorisés.
 - Mise à jour des rôles et permissions.
 - Forçage encadré de positions.
-- Import/export CSV des agents avec contrôles de format et application transactionnelle.
-- Import/export SPA en CSV et XLSX, avec correspondance configurable des catégories de grade.
-- Import/export du rationnaire en CSV et XLSX, avec import atomique et périmètres Admin/Manager.
+- Import/export CSV des agents avec contrôles de format et application transactionnelle ; l'import Admin accepte plusieurs fichiers en une opération atomique.
+- Import/export SPA en CSV et XLSX, avec correspondance configurable des catégories de grade et import Admin multi-fichiers atomique.
+- Import/export du rationnaire en CSV et XLSX, avec import atomique et périmètres Admin/Manager ; l'import Admin accepte plusieurs fichiers en une opération atomique. Les exports CSV et XLSX couvrent une seule semaine (semaine suivante) ; les imports restent compatibles avec les anciens fichiers sur deux semaines.
 - Configuration Admin des notifications e-mail, des destinataires et des horaires ; envoi SMTP et tâche Windows planifiée à configurer sur le serveur cible.
 
 Le périmètre exact des routes et de l'interface doit être vérifié dans le code courant avant toute extension. Les fonctionnalités non terminées ou seulement esquissées dans une ancienne branche ne sont pas considérées comme disponibles.
@@ -135,3 +135,39 @@ Dernière validation communiquée le 16 décembre 2026 : **164 tests réussis**.
 La baseline du 13 décembre 2026 a été réalisée sur l'ancienne branche `feature/server-architecture`. Elle documentait une étape précoce : compilation syntaxique et premiers contrôles d'une base temporaire. Ses constats sur l'absence de tests et de manifeste de dépendances sont historiques et ne décrivent plus l'état actuel du dépôt.
 
 La branche de référence est désormais `main`. Les informations opérationnelles et les validations récentes de ce document prévalent sur cette baseline historique.
+
+## 9. Cible portable Windows Server — 16 décembre 2026
+
+- **Décision de cadrage :** conserver FastAPI et SQLite ; aucun Python ni paquet applicatif ne sera installé sur les postes. Python et les dépendances seront embarqués dans le package serveur.
+- **Parcours utilisateur :** ouverture de `P:\\PlanningGenie\\index.html`, puis navigation vers l'application HTTPS centrale. Le partage n'héberge pas la base active et le navigateur n'accède jamais directement à SQLite.
+- **Hébergement :** Windows Server membre du domaine AD ; HTTPS accessible sur le réseau interne ; IIS non prévu à ce stade. Le backend sera exécuté sous un compte de service et démarré par un mécanisme natif Windows.
+- **Stockage :** SQLite sur disque local NTFS. Le mode journal actuel DELETE et les paramètres actuels restent inchangés jusqu'à qualification.
+- **Concurrence :** un worker initial ; charge de plus de 50 utilisateurs à mesurer. La validation de capacité n'est pas acquise par la seule présence de SQLite.
+- **Authentification :** le fournisseur Windows actuel basé sur l'identité du processus n'est pas adapté au serveur central. La cible est une passerelle ASP.NET Core/Kestrel avec Negotiate/Kerberos et assertion signé vérifié par FastAPI via `IdentityProvider`.
+- **Détails, arborescence cible, critères d'acceptation et questions IT :** [deployment-portable.md](deployment-portable.md).
+- **Non décidé :** URL HTTPS finale, DNS/IP, port, format du certificat, stratégie de sauvegarde, runtime Python exact et mécanisme de surveillance/redémarrage.
+
+
+### Profils de déploiement Windows Server — 16 décembre 2026
+
+- [x] Ajouter un catalogue de profils x64 pour Windows Server 2016, 2019, 2022 et 2025.
+- [x] Ajouter `deployment/scripts/Get-PlanningGenieDeploymentProfile.ps1` : détection du build Windows Server, refus des systèmes clients / versions inconnues / architectures non x64, sortie objet et export JSON facultatif.
+- [x] Ajouter `-TargetVersion` pour simuler un profil pendant les tests sur une machine de préparation ; ce paramètre ne doit pas être utilisé pour contourner la détection sur le serveur de production.
+- **Socle initial commun :** Python 3.14, .NET 10 (`net10.0`), publication autonome `win-x64`. Chaque version Windows possède son identifiant de profil, même si les paramètres de runtime sont identiques au démarrage.
+- **Qualification en attente :** le profil sélectionné ne prouve pas la compatibilité des dépendances natives, du navigateur, de Negotiate/Kerberos, du SPN ou du certificat. Une recette sur le Windows Server cible reste obligatoire.
+- Le script de détection ne modifie ni le système, ni le registre, ni les services, ni le pare-feu. Il ne lance pas encore l'application.
+
+
+### Validation du lot P2 — 16 décembre 2026
+
+Le runtime Python 3.14.11 x64 construit avec le profil simulé Windows Server 2022 a été testé avec un PATH système minimal et sans variables Python externes. Les imports applicatifs et la commande Uvicorn ont réussi. Cette validation porte sur le package exécuté depuis Windows 11 ; elle ne qualifie pas encore Windows Server 2022.
+
+### Décision d'architecture — passerelle AD
+
+La cible reste ASP.NET Core/Kestrel en point d'entrée HTTPS, authentification Windows Negotiate et reverse proxy YARP vers FastAPI lié à `127.0.0.1`. La passerelle supprimera les en-têtes d'identité clients et transmettra une assertion HMAC à durée de vie courte ; FastAPI vérifiera signature, destination, horodatage et anti-rejeu via un `IdentityProvider` dédié. Le secret partagé sera fourni par configuration protégée hors dépôt. Aucun login ne sera inféré du compte de service et aucun header libre ne sera accepté.
+
+La publication .NET sera autonome `win-x64` : le runtime .NET sera inclus au package, mais le SDK sera requis sur la machine de préparation. La compatibilité de chaque version Windows Server et le comportement Kerberos/SPN restent à tester sur les serveurs cibles.
+
+### Résultat P3.4 — session applicative derrière la passerelle
+
+Le test local de bout en bout confirme que Kestrel/YARP transmet le cookie de session à FastAPI après le login initial : cookie valide = HTTP 200 et profil agent ; absence de cookie et cookie falsifié = HTTP 401 côté FastAPI ; login sans identité Windows = HTTP 401 côté Kestrel. L'authentification Windows est donc requise à l'établissement de la session, tandis que FastAPI reste l'autorité pour les sessions, rôles et permissions des appels suivants. Cette validation utilise le mode d'identité fictive en loopback et ne remplace pas la recette Negotiate/Kerberos sur le domaine et le Windows Server réels.

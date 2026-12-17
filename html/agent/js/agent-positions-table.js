@@ -1,5 +1,34 @@
 import { formatDateFr } from "./agent-calendar.js";
 
+function statusLabel(pos) {
+  const rawStatus = String(pos?.statut_global || pos?.statut || "").trim().toUpperCase();
+  if (!rawStatus) return "—";
+  if (["VALIDE", "VALIDÉ", "VALIDEE", "VALIDÉE", "ACCEPTE", "ACCEPTÉ"].includes(rawStatus)) {
+    return "Validée";
+  }
+  if (["REFUSE", "REFUSÉ", "REFUSEE", "REFUSÉE"].includes(rawStatus)) {
+    return "Refusée";
+  }
+  if (["ANNULE", "ANNULÉ", "ANNULEE", "ANNULÉE"].includes(rawStatus)) {
+    return "Annulée";
+  }
+  if (["EN_ATTENTE", "ATTENTE", "SOUMIS", "SOUMISE"].includes(rawStatus)) {
+    return "En attente";
+  }
+  return String(pos?.statut_global || pos?.statut);
+}
+
+function statusTooltip(pos) {
+  const motifRefus = String(
+    pos?.motif_refus || pos?.commentaire_validation || pos?.commentaire || ""
+  ).trim();
+  const rawStatus = String(pos?.statut_global || pos?.statut || "").trim().toUpperCase();
+  if (motifRefus && ["REFUSE", "REFUSÉ", "REFUSEE", "REFUSÉE"].includes(rawStatus)) {
+    return `Motif : ${motifRefus}`;
+  }
+  return motifRefus;
+}
+
 export class PositionsTableView {
   constructor(tbodyId = "positions-tbody") {
     this.tbodyId = tbodyId;
@@ -84,7 +113,9 @@ export class PositionsTableView {
       statusCell.className = "py-2 px-3";
       const statusBadge = document.createElement("span");
       statusBadge.className = "px-2 py-0.5 rounded text-xs font-semibold bg-slate-100";
-      statusBadge.textContent = String(pos.statut_global ?? "—");
+      statusBadge.textContent = statusLabel(pos);
+      const tooltip = statusTooltip(pos);
+      if (tooltip) statusBadge.title = tooltip;
       statusCell.appendChild(statusBadge);
 
       const motifCell = document.createElement("td");

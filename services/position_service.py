@@ -13,6 +13,40 @@ class PositionService:
         self.position_repo = PositionRepository(conn)
         self.agent_repo = AgentRepository(conn)
 
+    def _get_configured_validation_levels(self) -> int:
+        cols = {
+            row[1]
+            for row in self.conn.execute("PRAGMA table_info(parametres_application);").fetchall()
+        }
+        row = None
+        if {"cle_parametre", "valeur_parametre"}.issubset(cols):
+            row = self.conn.execute(
+                """
+                SELECT valeur_parametre AS val
+                FROM parametres_application
+                WHERE cle_parametre = 'workflow_niveaux_validation'
+                LIMIT 1;
+                """
+            ).fetchone()
+        elif {"cle", "valeur"}.issubset(cols):
+            row = self.conn.execute(
+                """
+                SELECT valeur AS val
+                FROM parametres_application
+                WHERE cle = 'workflow_niveaux_validation'
+                LIMIT 1;
+                """
+            ).fetchone()
+
+        if row and row["val"] is not None:
+            try:
+                levels = int(row["val"])
+                if levels in (1, 2, 3):
+                    return levels
+            except (TypeError, ValueError):
+                pass
+        return 2
+
     def _resolve_workflow_id(self, default_workflow_id: Optional[int]) -> Optional[int]:
         if default_workflow_id:
             return default_workflow_id
@@ -21,32 +55,73 @@ class PositionService:
         ).fetchone()
         return row["id_workflow"] if row else None
 
+    def _resolve_n2_id(
+        self, n1_id: Optional[int], requester_service_id: Optional[int]
+    ) -> Optional[int]:
+        if n1_id:
+            n2_from_agent = self.agent_repo.get_n2_id(n1_id)
+            if n2_from_agent:
+                return int(n2_from_agent)
+
+        if requester_service_id:
+            row = self.conn.execute(
+                """
+                SELECT parent.id_responsable
+                FROM services s
+                JOIN services parent ON parent.id_service = s.id_service_parent
+                WHERE s.id_service = ?
+                  AND parent.id_responsable IS NOT NULL
+                LIMIT 1;
+                """,
+                (requester_service_id,),
+            ).fetchone()
+            if row and row["id_responsable"]:
+                return int(row["id_responsable"])
+
+        return None
+
     def _create_validation_steps(
         self, id_position: int, requester: dict, default_workflow_id: Optional[int]
     ) -> None:
+        max_levels = self._get_configured_validation_levels()
         workflow_id = self._resolve_workflow_id(default_workflow_id)
-        if not workflow_id:
+
+        etapes = []
+        if workflow_id:
+            etapes = [
+                dict(r)
+                for r in self.conn.execute(
+                    """
+                    SELECT ordre_etape, type_valideur, id_role_cible
+                    FROM workflow_etapes
+                    WHERE id_workflow = ?
+                      AND ordre_etape <= ?
+                    ORDER BY ordre_etape;
+                    """,
+                    (workflow_id, max_levels),
+                ).fetchall()
+            ]
+
+        if not etapes and max_levels == 1:
+            etapes = [{"ordre_etape": 1, "type_valideur": "N+1", "id_role_cible": None}]
+
+        if not etapes:
             return
 
-        etapes = self.conn.execute(
-            """
-            SELECT ordre_etape, type_valideur, id_role_cible
-            FROM workflow_etapes
-            WHERE id_workflow = ?
-            ORDER BY ordre_etape;
-            """,
-            (workflow_id,),
-        ).fetchall()
-
-        n1_id = requester.get("id_responsable_n1")
-        n2_id = self.agent_repo.get_n2_id(n1_id)
+        req_row = self.conn.execute(
+            "SELECT id_responsable_n1, id_service FROM agents WHERE id_agent = ?;",
+            (requester["id_agent"],),
+        ).fetchone()
+        n1_id = req_row["id_responsable_n1"] if req_row else requester.get("id_responsable_n1")
+        service_id = req_row["id_service"] if req_row else requester.get("id_service")
+        n2_id = self._resolve_n2_id(n1_id, service_id) if max_levels >= 2 else None
 
         for etape in etapes:
             valideur_id: Optional[int] = None
             if etape["type_valideur"] == "N+1":
                 valideur_id = n1_id
             elif etape["type_valideur"] == "N+2":
-                valideur_id = n2_id
+                valideur_id = n2_id if (n2_id and n2_id != n1_id) else None
             elif etape["type_valideur"] == "ROLE_SPECIFIQUE" and etape["id_role_cible"]:
                 valideur_id = self.agent_repo.find_first_active_by_role(etape["id_role_cible"])
 

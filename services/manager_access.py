@@ -23,13 +23,7 @@ def resolve_manager_access(
     actor_id: int,
     today: Optional[date] = None,
 ) -> dict:
-    """Resolve the actor's current Manager scope and action-specific rights.
-
-    MANAGER and ADMIN roles can validate and edit their own direct team.
-    A role with only peut_valider can validate, but cannot edit planning.
-    A delegated user receives only the permissions explicitly granted by the
-    single active delegation. Ambiguous active delegations fail closed.
-    """
+    """Resolve the actor's current Manager scope and action-specific rights."""
     conn.row_factory = sqlite3.Row
     actor = conn.execute(
         """
@@ -113,23 +107,65 @@ def require_manager_permission(access: dict, permission: str) -> None:
         raise ManagerAccessError(messages[permission], 403)
 
 
+def get_manager_scope_agent_ids(
+    conn: sqlite3.Connection,
+    id_titulaire: int,
+    *,
+    include_self: bool = False,
+) -> set[int]:
+    """Return active agent IDs in the titular's direct and subordinate sections."""
+    rows = conn.execute(
+        """
+        WITH RECURSIVE
+        sub_agents(id_agent, id_service) AS (
+            SELECT a.id_agent, a.id_service
+            FROM agents a
+            WHERE COALESCE(a.actif, 1) = 1
+              AND a.id_responsable_n1 = ?
+            UNION
+            SELECT a.id_agent, a.id_service
+            FROM agents a
+            JOIN sub_agents sa ON a.id_responsable_n1 = sa.id_agent
+            WHERE COALESCE(a.actif, 1) = 1
+        ),
+        sub_services(id_service) AS (
+            SELECT DISTINCT s.id_service
+            FROM services s
+            WHERE s.id_responsable = ?
+               OR s.id_responsable IN (SELECT id_agent FROM sub_agents)
+               OR s.id_service IN (SELECT id_service FROM sub_agents WHERE id_service IS NOT NULL)
+            UNION
+            SELECT s.id_service
+            FROM services s
+            JOIN sub_services ss ON s.id_service_parent = ss.id_service
+        ),
+        scoped_agents(id_agent) AS (
+            SELECT id_agent FROM sub_agents
+            UNION
+            SELECT a.id_agent
+            FROM agents a
+            WHERE COALESCE(a.actif, 1) = 1
+              AND a.id_service IN (SELECT id_service FROM sub_services)
+        )
+        SELECT id_agent FROM scoped_agents;
+        """,
+        (id_titulaire, id_titulaire),
+    ).fetchall()
+
+    ids = {int(row[0]) for row in rows if row[0] is not None}
+    if include_self:
+        ids.add(int(id_titulaire))
+    else:
+        ids.discard(int(id_titulaire))
+    return ids
+
+
 def agent_belongs_to_manager_scope(
     conn: sqlite3.Connection,
     id_titulaire: int,
     id_agent: int,
 ) -> bool:
-    row = conn.execute(
-        """
-        SELECT 1
-        FROM agents
-        WHERE id_agent = ?
-          AND COALESCE(actif, 1) = 1
-          AND id_responsable_n1 = ?
-        LIMIT 1;
-        """,
-        (id_agent, id_titulaire),
-    ).fetchone()
-    return row is not None
+    return int(id_agent) in get_manager_scope_agent_ids(conn, id_titulaire, include_self=False)
 
 
 def require_agent_in_manager_scope(
@@ -156,13 +192,13 @@ def require_position_in_manager_scope(
         FROM positions_administratives p
         JOIN agents a ON a.id_agent = p.id_agent
         WHERE p.id_position = ?
-          AND COALESCE(a.actif, 1) = 1
-          AND a.id_responsable_n1 = ?
-        LIMIT 1;
+          AND COALESCE(a.actif, 1) = 1;
         """,
-        (id_position, id_titulaire),
+        (id_position,),
     ).fetchone()
-    if row is None:
+    if row is None or int(row["id_agent"]) not in get_manager_scope_agent_ids(
+        conn, id_titulaire, include_self=False
+    ):
         raise ManagerAccessError(
             "Position introuvable dans votre périmètre d'équipe.",
             404,
@@ -182,19 +218,8 @@ def validate_manager_agent_ids(
     if not ids:
         raise ManagerAccessError("Aucun agent sélectionné.", 400)
 
-    placeholders = ",".join("?" for _ in ids)
-    rows = conn.execute(
-        f"""
-        SELECT id_agent
-        FROM agents
-        WHERE id_agent IN ({placeholders})
-          AND COALESCE(actif, 1) = 1
-          AND id_responsable_n1 = ?;
-        """,
-        (*ids, id_titulaire),
-    ).fetchall()
-    allowed = {int(row[0]) for row in rows}
-    if allowed != set(ids):
+    allowed = get_manager_scope_agent_ids(conn, id_titulaire, include_self=False)
+    if not set(ids).issubset(allowed):
         raise ManagerAccessError(
             "La sélection contient un agent hors de votre équipe ou inactif.",
             404,

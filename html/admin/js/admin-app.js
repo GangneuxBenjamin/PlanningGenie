@@ -5,10 +5,10 @@ import { setupAdminPositions } from "./admin-positions.js";
 import { setupAdminAudit } from "./admin-audit.js";
 import { setupAdminPlaces } from "./admin-places.js";
 import { setupAdminData } from "./admin-data.js";
-import { setupAdminCsvImport } from "./admin-csv-import.js";
-import { setupAdminSpa } from "./admin-spa.js";
-import { setupAdminRationnaireExchange } from "./admin-rationnaire.js";
-import { setupAdminNotifications } from "./admin-notifications.js";
+import { setupAdminCsvImport } from "./admin-csv-import.js?v=2";
+import { setupAdminSpa } from "./admin-spa.js?v=2";
+import { setupAdminRationnaireExchange } from "./admin-rationnaire.js?v=2";
+import { setupAdminNotifications } from "./admin-notifications.js?v=2";
 
 function escapeHtml(val) {
   return String(val ?? "")
@@ -16,6 +16,22 @@ function escapeHtml(val) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function updateManagerSwitchButton(sessionPayload) {
+  const btn = document.getElementById("btn-switch-manager");
+  if (!btn) return;
+
+  const user = sessionPayload?.user || {};
+  const roleCode = String(user.role?.code_role || user.code_role || "").trim().toUpperCase();
+  const canAccessManager =
+    roleCode === "ADMIN" ||
+    roleCode === "MANAGER" ||
+    Boolean(user.acces_admin) ||
+    Boolean(user.peut_valider);
+
+  btn.classList.toggle("hidden", !canAccessManager);
+  btn.classList.toggle("inline-flex", canAccessManager);
 }
 
 const adminState = {
@@ -26,6 +42,7 @@ const adminState = {
   lieux: [],
   absenceRequests: [],
   audit: [],
+  workflowNiveauxValidation: 2,
   selectedAgentId: null,
   selectedSectionId: null,
   tilesConfig: [],
@@ -145,6 +162,62 @@ const adminNotifications = setupAdminNotifications({
   escapeHtml,
 });
 
+function bindWorkflowLevels() {
+  const selectEl = document.getElementById("admin-workflow-levels");
+  if (!selectEl) return;
+
+  let fb = document.getElementById("admin-workflow-feedback");
+  if (!fb) {
+    fb = document.createElement("p");
+    fb.id = "admin-workflow-feedback";
+    fb.className = "text-[11px] font-medium min-h-[1rem] mt-1";
+    selectEl.parentElement?.appendChild(fb);
+  }
+
+  const setFeedback = (msg, isError = false) => {
+    fb.textContent = msg || "";
+    fb.className = `text-[11px] font-medium min-h-[1rem] mt-1 ${
+      isError ? "text-rose-700" : "text-emerald-700"
+    }`;
+  };
+
+  let isSaving = false;
+
+  selectEl.addEventListener("change", async () => {
+    if (isSaving) return;
+    const niveaux = Number(selectEl.value);
+    if (![1, 2, 3].includes(niveaux)) {
+      setFeedback("Nombre de niveaux invalide.", true);
+      return;
+    }
+
+    isSaving = true;
+    selectEl.disabled = true;
+    setFeedback("Enregistrement...", false);
+
+    try {
+      const resp = await adminFetch(adminApiUrl("/api/admin/workflow/levels"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ niveaux_validation: niveaux }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setFeedback(data.detail || `Erreur (${resp.status}) lors de l'enregistrement.`, true);
+        return;
+      }
+
+      setFeedback(`Enregistré : ${niveaux} niveau(x) de validation.`, false);
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(`Erreur réseau : ${err.message}`, true);
+    } finally {
+      isSaving = false;
+      selectEl.disabled = false;
+    }
+  });
+}
+
 function bindAddPositionTypeModal() {
   const openBtn = document.getElementById("btn-add-pos-type");
   const modal = document.getElementById("admin-pos-type-modal");
@@ -251,6 +324,7 @@ async function initAdminPage() {
   if (typeof adminPositions.bindAbsExcepHoursForm === "function") {
     adminPositions.bindAbsExcepHoursForm();
   }
+  bindWorkflowLevels();
   bindAddPositionTypeModal();
 
   try {
@@ -267,10 +341,12 @@ async function initAdminPage() {
     if (sessionRoleEl) {
       sessionRoleEl.textContent = `Profil : ${user.role?.libelle || user.role?.code_role || "Administrateur"}`;
     }
+    updateManagerSwitchButton(data);
     if (statusBadge) {
       statusBadge.textContent = "Connecté";
     }
   } catch (err) {
+    updateManagerSwitchButton(null);
     if (statusBadge) {
       statusBadge.textContent = "Session non vérifiée";
     }

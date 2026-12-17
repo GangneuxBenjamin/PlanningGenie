@@ -24,6 +24,10 @@ class AbsenceExcepParamUpdate(BaseModel):
     max_heures_par_jour: float = Field(gt=0, le=24)
 
 
+class WorkflowLevelsUpdate(BaseModel):
+    niveaux_validation: int = Field(ge=1, le=3)
+
+
 class PositionTypeCreate(BaseModel):
     code_type: str = Field(min_length=1, max_length=32)
     libelle: str = Field(min_length=1, max_length=120)
@@ -103,6 +107,74 @@ def _save_max_abs_excep_heures_db(conn: sqlite3.Connection, hours: float) -> flo
     return normalized
 
 
+def _save_workflow_levels_db(conn: sqlite3.Connection, levels: int) -> int:
+    value_str = str(int(levels))
+    cols = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(parametres_application);").fetchall()
+    }
+
+    if {"cle", "valeur"}.issubset(cols):
+        if "date_maj" in cols:
+            conn.execute(
+                """
+                INSERT INTO parametres_application (cle, valeur, date_maj)
+                VALUES ('workflow_niveaux_validation', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(cle) DO UPDATE SET
+                    valeur = excluded.valeur,
+                    date_maj = CURRENT_TIMESTAMP;
+                """,
+                (value_str,),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO parametres_application (cle, valeur)
+                VALUES ('workflow_niveaux_validation', ?)
+                ON CONFLICT(cle) DO UPDATE SET
+                    valeur = excluded.valeur;
+                """,
+                (value_str,),
+            )
+    elif {"cle_parametre", "valeur_parametre"}.issubset(cols):
+        existing = conn.execute(
+            "SELECT 1 FROM parametres_application WHERE cle_parametre = 'workflow_niveaux_validation';"
+        ).fetchone()
+        if existing:
+            conn.execute(
+                """
+                UPDATE parametres_application
+                SET valeur_parametre = ?
+                WHERE cle_parametre = 'workflow_niveaux_validation';
+                """,
+                (value_str,),
+            )
+        else:
+            type_col = ", type_donnee" if "type_donnee" in cols else ""
+            type_val = ", 'INT'" if "type_donnee" in cols else ""
+            desc_col = ", description" if "description" in cols else ""
+            desc_val = (
+                ", 'Nombre de niveaux de validation requis (1 à 3)'"
+                if "description" in cols
+                else ""
+            )
+            conn.execute(
+                f"""
+                INSERT INTO parametres_application (
+                    cle_parametre, valeur_parametre{type_col}{desc_col}
+                ) VALUES ('workflow_niveaux_validation', ?{type_val}{desc_val});
+                """,
+                (value_str,),
+            )
+    else:
+        raise HTTPException(
+            status_code=500,
+            detail="Structure de la table parametres_application non reconnue.",
+        )
+
+    return int(levels)
+
+
 def build_admin_router(*, get_db_manager: Callable, get_current_agent: Callable) -> APIRouter:
     router = APIRouter()
     router.include_router(build_admin_agents_router(
@@ -142,6 +214,20 @@ def build_admin_router(*, get_db_manager: Callable, get_current_agent: Callable)
             "status": "ok",
             "max_heures_abs_excep_jour": saved,
             "default_max_heures_abs_excep_jour": DEFAULT_MAX_ABS_EXCEP_HEURES,
+        }
+
+    @router.put("/api/admin/workflow/levels")
+    def update_workflow_levels(
+        payload: WorkflowLevelsUpdate,
+        agent: dict = Depends(get_current_agent),
+        db: DatabaseConnectionManager = Depends(get_db_manager),
+    ):
+        with db.connect(immediate=True) as conn:
+            _require_admin(conn, agent)
+            saved = _save_workflow_levels_db(conn, payload.niveaux_validation)
+        return {
+            "status": "ok",
+            "niveaux_validation": saved,
         }
 
     @router.post("/api/admin/types-positions")

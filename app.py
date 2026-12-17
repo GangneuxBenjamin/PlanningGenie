@@ -1,0 +1,242 @@
+import hmac
+import os
+import sqlite3
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Callable, Optional
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from auth.identity_provider import IdentityProvider
+from auth.hmac_identity_provider import (
+    HmacWindowsIdentityProvider,
+    SQLiteAssertionReplayStore,
+)
+from auth.development_identity_provider import DevelopmentIdentityProvider
+from auth.session_service import SessionService
+from auth.dependencies import (
+    build_session_service,
+    get_current_agent,
+    get_db_manager,
+    get_identity_provider,
+    get_session_service_factory,
+)
+from auth.windows_session import WindowsSessionResolver
+from auth.http_security import (
+    SESSION_COOKIE_NAME,
+    _csrf_tokens_match,
+    _is_loopback_hostname,
+    _normalize_origin,
+)
+from db.connection import DatabaseConnectionManager
+from routers.auth import build_auth_router
+from routers.agent_dashboard import build_agent_dashboard_router
+from routers.agent_positions import build_agent_positions_router
+from routers.agent_meals import build_agent_meals_router
+from routers.agent_preferences import build_agent_preferences_router
+from routers.admin import build_admin_router
+from routers.admin_services import build_admin_services_router
+from routers.manager import build_manager_router
+from routers.manager_delegations import build_manager_delegations_router
+from routers.secretariat_dashboard import build_secretariat_dashboard_router
+from routers.pages import router as pages_router
+
+BASE_DIR = Path(__file__).resolve().parent
+_DEFAULT_IDENTITY_PROVIDER = object()
+PROJECT_ROOT = BASE_DIR.parent
+HTML_DIR = BASE_DIR / "html"
+DB_PATH = Path(
+    os.environ.get(
+        "APP_DB_PATH",
+        BASE_DIR / "SQL" / "fichier.sqlite"
+        if (BASE_DIR / "SQL" / "fichier.sqlite").exists()
+        else PROJECT_ROOT / "SQL" / "fichier.sqlite",
+    )
+)
+
+
+def ensure_agent_color_preferences_table(db_manager: DatabaseConnectionManager) -> None:
+    """Create the personal color preference table for existing databases."""
+    with db_manager.connect() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS preferences_couleurs_agent (
+                id_agent INTEGER NOT NULL,
+                id_type_position INTEGER NOT NULL,
+                couleur_hex TEXT NOT NULL,
+                PRIMARY KEY (id_agent, id_type_position),
+                FOREIGN KEY (id_agent) REFERENCES agents(id_agent) ON DELETE CASCADE,
+                FOREIGN KEY (id_type_position) REFERENCES types_positions(id_type_position) ON DELETE CASCADE
+            );
+            """
+        )
+
+
+def create_app(
+    *,
+    db_manager_override: Optional[DatabaseConnectionManager] = None,
+    identity_provider: Optional[IdentityProvider] = _DEFAULT_IDENTITY_PROVIDER,
+    session_service_factory: Optional[Callable[[sqlite3.Connection], SessionService]] = None,
+    session_resolver_override: Optional[WindowsSessionResolver] = None,
+    public_origin_override: Optional[str] = None,
+) -> FastAPI:
+    """Create an application with replaceable infrastructure dependencies.
+
+    Production defaults are preserved. Tests can supply an isolated database,
+    a fake trusted identity provider and a session-service factory.
+    """
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        ensure_agent_color_preferences_table(application.state.db_manager)
+        replay_store = getattr(application.state, "identity_assertion_replay_store", None)
+        if replay_store is not None:
+            replay_store.ensure_schema()
+        yield
+
+    application = FastAPI(
+        title="Gestion des Positions Administratives - API",
+        lifespan=lifespan,
+    )
+    application.state.db_manager = db_manager_override or DatabaseConnectionManager(DB_PATH)
+    dev_origin = (
+        public_origin_override
+        if public_origin_override is not None
+        else os.environ.get("APP_PUBLIC_ORIGIN")
+    )
+    dev_test_login_enabled = (
+        os.environ.get("APP_ENV", "").strip().lower() == "development"
+        and os.environ.get("APP_ENABLE_TEST_LOGIN", "").strip().lower() == "true"
+        and _is_loopback_hostname(urlsplit(dev_origin or "").hostname)
+    )
+    application.state.dev_test_login_enabled = dev_test_login_enabled
+    application.state.identity_assertion_replay_store = None
+    # Distinguish the default composition from an explicit None supplied by
+    # tests or callers that intentionally require the "no identity provider" state.
+    if identity_provider is _DEFAULT_IDENTITY_PROVIDER:
+        identity_provider = None
+        if dev_test_login_enabled:
+            identity_provider = DevelopmentIdentityProvider()
+        elif os.environ.get("APP_ENV", "").strip().lower() == "production":
+            replay_store = SQLiteAssertionReplayStore(application.state.db_manager)
+            identity_provider = HmacWindowsIdentityProvider.from_environment(replay_store)
+            application.state.identity_assertion_replay_store = replay_store
+    application.state.identity_provider = identity_provider
+    application.state.session_service_factory = session_service_factory or build_session_service
+    application.state.session_resolver = session_resolver_override or WindowsSessionResolver()
+
+    configured_origin = (
+        public_origin_override
+        if public_origin_override is not None
+        else os.environ.get("APP_PUBLIC_ORIGIN")
+    )
+    local_http_enabled = (
+        os.environ.get("APP_ENV", "").strip().lower() == "development"
+        and os.environ.get("APP_ALLOW_LOCAL_HTTP", "").strip().lower() == "true"
+    )
+    application.state.allow_local_http = local_http_enabled
+    application.state.public_origin = _normalize_origin(
+        configured_origin, allow_local_http=local_http_enabled
+    )
+    if configured_origin and application.state.public_origin is None:
+        raise ValueError(
+            "APP_PUBLIC_ORIGIN doit être une origine HTTPS sans chemin. "
+            "HTTP est autorisé uniquement en développement avec "
+            "APP_ENV=development, APP_ALLOW_LOCAL_HTTP=true et une adresse locale."
+        )
+    application.state.secure_cookies = not (
+        local_http_enabled
+        and urlsplit(configured_origin or "").scheme.lower() == "http"
+    )
+
+    @application.middleware("http")
+    async def enforce_origin_and_csrf(request: Request, call_next):
+        if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+            expected_origin = request.app.state.public_origin
+            request_origin = _normalize_origin(
+                request.headers.get("origin"),
+                allow_local_http=request.app.state.allow_local_http,
+            )
+
+            if expected_origin is None:
+                return JSONResponse(
+                    {"detail": "Origine publique HTTPS non configurée."},
+                    status_code=503,
+                )
+            if request_origin is None or not hmac.compare_digest(
+                request_origin, expected_origin
+            ):
+                return JSONResponse(
+                    {"detail": "Origine de la requête non autorisée."},
+                    status_code=403,
+                )
+
+            # Login is protected by Origin because no application session exists yet.
+            # Every other mutation carrying an authenticated session must also
+            # prove possession of the separate CSRF cookie through the request header.
+            if (
+                request.url.path != "/api/auth/login"
+                and request.cookies.get(SESSION_COOKIE_NAME)
+                and not _csrf_tokens_match(request)
+            ):
+                return JSONResponse(
+                    {"detail": "Jeton CSRF invalide ou absent."},
+                    status_code=403,
+                )
+
+        return await call_next(request)
+
+    application.include_router(pages_router)
+    application.include_router(
+        build_auth_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+            get_identity_provider=get_identity_provider,
+            get_session_service_factory=get_session_service_factory,
+        )
+    )
+    application.include_router(build_agent_dashboard_router())
+    application.include_router(build_agent_positions_router())
+    application.include_router(build_agent_meals_router())
+    application.include_router(build_agent_preferences_router())
+    application.include_router(
+        build_admin_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+        )
+    )
+    application.include_router(
+        build_admin_services_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+        )
+    )
+    application.include_router(
+        build_manager_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+        )
+    )
+    application.include_router(
+        build_manager_delegations_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+        )
+    )
+    application.include_router(
+        build_secretariat_dashboard_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+        )
+    )
+
+    # Expose /html/... for the agent workspace scripts and HTML fragments.
+    application.mount("/html", StaticFiles(directory=HTML_DIR), name="html")
+
+    return application
+
+
+app = create_app()

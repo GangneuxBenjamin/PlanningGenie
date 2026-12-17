@@ -19,7 +19,6 @@ ALLOWED_TABLES: dict[str, str] = {
     "validations_suivi": "Suivi des validations",
     "repas_exclusions": "Exclusions repas",
     "anomalies": "Anomalies",
-    "lieux_autorises": "Lieux autorisés",
     "parametres_application": "Paramètres application",
     "workflows": "Workflows",
     "workflow_etapes": "Étapes workflow",
