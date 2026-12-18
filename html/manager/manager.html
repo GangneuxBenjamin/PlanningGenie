@@ -9,12 +9,20 @@
   <style>
     #mgr-sidebar-slot { display: contents; }
 
-    /* Les libellés de navigation Manager doivent rester intégralement visibles. */
+    /* La navigation garde une largeur fixe ; le contenu occupe tout l'espace restant. */
+    .pg-layout {
+      display: flex;
+      align-items: flex-start;
+      gap: 1rem;
+      width: 100%;
+      min-width: 0;
+    }
+
     .pg-layout > .pg-sidebar {
       box-sizing: border-box;
-      flex: 0 0 17rem;
-      width: 17rem;
-      min-width: 17rem;
+      flex: 0 0 13.25rem;
+      width: 13.25rem;
+      min-width: 13.25rem;
     }
 
     .pg-sidebar .pg-nav {
@@ -34,14 +42,31 @@
       white-space: normal;
       text-overflow: clip;
       overflow-wrap: anywhere;
-      word-break: normal;
       line-height: 1.35;
       text-align: left;
     }
 
+    .pg-layout > .pg-content {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      flex: 1 1 0%;
+      width: 0;
+      min-width: 0;
+    }
+
+    #mgr-main-col,
+    #mgr-tools-slot {
+      min-width: 0;
+      width: 100%;
+    }
+
     @media (max-width: 767px) {
+      .pg-layout {
+        flex-direction: column;
+      }
+
       .pg-layout > .pg-sidebar {
-        flex: 0 0 100%;
+        flex: 0 0 auto;
         width: 100%;
         min-width: 0;
       }
@@ -50,6 +75,10 @@
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
         gap: 0.5rem;
+      }
+
+      .pg-layout > .pg-content {
+        width: 100%;
       }
     }
   </style>
