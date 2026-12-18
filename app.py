@@ -1,22 +1,51 @@
+import hmac
 import os
 import sqlite3
-from datetime import date, timedelta
-from datetime import date
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
+from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 
+from auth.identity_provider import IdentityProvider
+from auth.hmac_identity_provider import (
+    HmacWindowsIdentityProvider,
+    SQLiteAssertionReplayStore,
+)
+from auth.development_identity_provider import DevelopmentIdentityProvider
+from auth.session_service import SessionService
+from auth.dependencies import (
+    build_session_service,
+    get_current_agent,
+    get_db_manager,
+    get_identity_provider,
+    get_session_service_factory,
+)
 from auth.windows_session import WindowsSessionResolver
+from auth.http_security import (
+    SESSION_COOKIE_NAME,
+    _csrf_tokens_match,
+    _is_loopback_hostname,
+    _normalize_origin,
+)
 from db.connection import DatabaseConnectionManager
-from repositories.agent_repository import AgentRepository
-from services.position_service import PositionService
+from routers.auth import build_auth_router
+from routers.agent_dashboard import build_agent_dashboard_router
+from routers.agent_positions import build_agent_positions_router
+from routers.agent_meals import build_agent_meals_router
+from routers.agent_preferences import build_agent_preferences_router
+from routers.admin import build_admin_router
+from routers.admin_services import build_admin_services_router
+from routers.manager import build_manager_router
+from routers.manager_delegations import build_manager_delegations_router
+from routers.secretariat_dashboard import build_secretariat_dashboard_router
+from routers.pages import router as pages_router
 
 BASE_DIR = Path(__file__).resolve().parent
+_DEFAULT_IDENTITY_PROVIDER = object()
 PROJECT_ROOT = BASE_DIR.parent
 HTML_DIR = BASE_DIR / "html"
 DB_PATH = Path(
@@ -27,510 +56,187 @@ DB_PATH = Path(
         else PROJECT_ROOT / "SQL" / "fichier.sqlite",
     )
 )
-db_manager = DatabaseConnectionManager(DB_PATH)
-session_resolver = WindowsSessionResolver()
-
-MAX_HEURES_ABS_EXCEPTIONNELLE_PAR_JOUR = 2.0
-
-DB_PATH = Path(os.environ.get("APP_DB_PATH", PROJECT_ROOT / "SQL" / "fichier.sqlite"))
-
-db_manager = DatabaseConnectionManager(DB_PATH)
-session_resolver = WindowsSessionResolver()
-
-app = FastAPI(title="Gestion des Positions Administratives - API")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Expose /html/... pour charger les scripts JS et fragments HTML de l'espace agent
-app.mount("/html", StaticFiles(directory=HTML_DIR), name="html")
 
 
-class PositionCreateRequest(BaseModel):
-    code_type: str = Field(default="ABS_EXCEPTIONNELLE", min_length=1)
-    code_type: str = Field(..., min_length=1)
-    date_debut: date
-    date_fin: date
-    demi_journee_debut: str = Field(default="MATIN")
-    demi_journee_fin: str = Field(default="APRES_MIDI")
-    duree_heures: float = Field(default=1.0, gt=0, le=MAX_HEURES_ABS_EXCEPTIONNELLE_PAR_JOUR)
-    motif: Optional[str] = Field(default=None, max_length=500)
+def ensure_agent_color_preferences_table(db_manager: DatabaseConnectionManager) -> None:
+    """Create the personal color preference table for existing databases."""
+    with db_manager.connect() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS preferences_couleurs_agent (
+                id_agent INTEGER NOT NULL,
+                id_type_position INTEGER NOT NULL,
+                couleur_hex TEXT NOT NULL,
+                PRIMARY KEY (id_agent, id_type_position),
+                FOREIGN KEY (id_agent) REFERENCES agents(id_agent) ON DELETE CASCADE,
+                FOREIGN KEY (id_type_position) REFERENCES types_positions(id_type_position) ON DELETE CASCADE
+            );
+            """
+        )
 
 
-class PositionColorUpdateRequest(BaseModel):
-    id_type_position: int
-    couleur_hex: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+def create_app(
+    *,
+    db_manager_override: Optional[DatabaseConnectionManager] = None,
+    identity_provider: Optional[IdentityProvider] = _DEFAULT_IDENTITY_PROVIDER,
+    session_service_factory: Optional[Callable[[sqlite3.Connection], SessionService]] = None,
+    session_resolver_override: Optional[WindowsSessionResolver] = None,
+    public_origin_override: Optional[str] = None,
+) -> FastAPI:
+    """Create an application with replaceable infrastructure dependencies.
 
+    Production defaults are preserved. Tests can supply an isolated database,
+    a fake trusted identity provider and a session-service factory.
+    """
 
-def _verifier_plafond_absence_exceptionnelle(
-    conn: sqlite3.Connection,
-    id_agent: int,
-    code_type: str,
-    date_debut: date,
-    date_fin: date,
-    duree_heures: float,
-) -> None:
-    if date_fin < date_debut:
-        raise ValueError("La date de fin doit être supérieure ou égale à la date de début.")
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        ensure_agent_color_preferences_table(application.state.db_manager)
+        replay_store = getattr(application.state, "identity_assertion_replay_store", None)
+        if replay_store is not None:
+            replay_store.ensure_schema()
+        yield
 
-    if duree_heures <= 0 or duree_heures > MAX_HEURES_ABS_EXCEPTIONNELLE_PAR_JOUR:
+    application = FastAPI(
+        title="Gestion des Positions Administratives - API",
+        lifespan=lifespan,
+    )
+    application.state.db_manager = db_manager_override or DatabaseConnectionManager(DB_PATH)
+    dev_origin = (
+        public_origin_override
+        if public_origin_override is not None
+        else os.environ.get("APP_PUBLIC_ORIGIN")
+    )
+    dev_test_login_enabled = (
+        os.environ.get("APP_ENV", "").strip().lower() == "development"
+        and os.environ.get("APP_ENABLE_TEST_LOGIN", "").strip().lower() == "true"
+        and _is_loopback_hostname(urlsplit(dev_origin or "").hostname)
+    )
+    application.state.dev_test_login_enabled = dev_test_login_enabled
+    application.state.identity_assertion_replay_store = None
+    # Distinguish the default composition from an explicit None supplied by
+    # tests or callers that intentionally require the "no identity provider" state.
+    if identity_provider is _DEFAULT_IDENTITY_PROVIDER:
+        identity_provider = None
+        if dev_test_login_enabled:
+            identity_provider = DevelopmentIdentityProvider()
+        elif os.environ.get("APP_ENV", "").strip().lower() == "production":
+            replay_store = SQLiteAssertionReplayStore(application.state.db_manager)
+            identity_provider = HmacWindowsIdentityProvider.from_environment(replay_store)
+            application.state.identity_assertion_replay_store = replay_store
+    application.state.identity_provider = identity_provider
+    application.state.session_service_factory = session_service_factory or build_session_service
+    application.state.session_resolver = session_resolver_override or WindowsSessionResolver()
+
+    configured_origin = (
+        public_origin_override
+        if public_origin_override is not None
+        else os.environ.get("APP_PUBLIC_ORIGIN")
+    )
+    local_http_enabled = (
+        os.environ.get("APP_ENV", "").strip().lower() == "development"
+        and os.environ.get("APP_ALLOW_LOCAL_HTTP", "").strip().lower() == "true"
+    )
+    application.state.allow_local_http = local_http_enabled
+    application.state.public_origin = _normalize_origin(
+        configured_origin, allow_local_http=local_http_enabled
+    )
+    if configured_origin and application.state.public_origin is None:
         raise ValueError(
-            f"La durée d'une absence exceptionnelle ne peut pas dépasser {MAX_HEURES_ABS_EXCEPTIONNELLE_PAR_JOUR:g} h par jour."
+            "APP_PUBLIC_ORIGIN doit être une origine HTTPS sans chemin. "
+            "HTTP est autorisé uniquement en développement avec "
+            "APP_ENV=development, APP_ALLOW_LOCAL_HTTP=true et une adresse locale."
         )
-
-    conn.row_factory = sqlite3.Row
-    cur = conn.cursor()
-
-    type_row = cur.execute(
-        "SELECT code_type, categorie, libelle FROM types_positions WHERE code_type = ?;",
-        (code_type,),
-    ).fetchone()
-
-    code_upper = (type_row["code_type"] if type_row else code_type).upper()
-    cat_upper = (type_row["categorie"] if type_row and type_row["categorie"] else "").upper()
-    lib_upper = (type_row["libelle"] if type_row and type_row["libelle"] else "").upper()
-
-    combined = f"{code_upper} {cat_upper} {lib_upper}"
-    if any(k in combined for k in ("CONGE", "CONGÉ", "RTT", "A REVOIR", "À REVOIR", "A_REVOIR")):
-        raise ValueError("Les types Congés, RTT ou à revoir ne sont pas autorisés.")
-
-    is_exceptional = (
-        code_upper == "ABS_EXCEPTIONNELLE"
-        or "EXCEPTIONNEL" in code_upper
-        or "EXCEPTIONNEL" in cat_upper
-        or "EXCEPTIONNEL" in lib_upper
+    application.state.secure_cookies = not (
+        local_http_enabled
+        and urlsplit(configured_origin or "").scheme.lower() == "http"
     )
 
-    if not is_exceptional:
-        raise ValueError("Seules les demandes d'absence exceptionnelle sont autorisées.")
-
-    existing_rows = cur.execute(
-        """
-        SELECT p.date_debut, p.date_fin, p.motif
-        FROM positions_administratives p
-        JOIN types_positions tp ON p.id_type_position = tp.id_type_position
-        WHERE p.id_agent = ?
-          AND p.statut_global NOT IN ('REFUSE', 'ANNULE')
-          AND p.date_debut <= ?
-          AND p.date_fin >= ?;
-        """,
-        (id_agent, date_fin.isoformat(), date_debut.isoformat()),
-    ).fetchall()
-
-    def _heures_depuis_motif(motif_val: Optional[str]) -> float:
-        if not motif_val:
-            return 1.0
-        parts = motif_val.strip().split("]", 1)
-        if len(parts) == 2 and parts[0].startswith("[") and "-" in parts[0][1:]:
-            try:
-                start_str, end_str = parts[0][1:].split("-", 1)
-                sh, sm = map(int, start_str.strip().split(":"))
-                eh, em = map(int, end_str.strip().split(":"))
-                diff_h = ((eh * 60 + em) - (sh * 60 + sm)) / 60.0
-                if 0 < diff_h <= MAX_HEURES_ABS_EXCEPTIONNELLE_PAR_JOUR:
-                    return diff_h
-            except ValueError:
-                pass
-        return 1.0
-
-    current_day = date_debut
-    while current_day <= date_fin:
-        cumul_jour = duree_heures
-        for row in existing_rows:
-            d_start = date.fromisoformat(row["date_debut"])
-            d_end = date.fromisoformat(row["date_fin"])
-            if d_start <= current_day <= d_end:
-                cumul_jour += _heures_depuis_motif(row["motif"])
-
-        if cumul_jour > MAX_HEURES_ABS_EXCEPTIONNELLE_PAR_JOUR + 1e-9:
-            raise ValueError(
-                f"Cumul dépassé le {current_day.isoformat()} : maximum {MAX_HEURES_ABS_EXCEPTIONNELLE_PAR_JOUR:g} h par jour "
-                f"(2 × 1 h maximum), cumul demandé : {cumul_jour:g} h."
+    @application.middleware("http")
+    async def enforce_origin_and_csrf(request: Request, call_next):
+        if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+            expected_origin = request.app.state.public_origin
+            request_origin = _normalize_origin(
+                request.headers.get("origin"),
+                allow_local_http=request.app.state.allow_local_http,
             )
-        current_day += timedelta(days=1)
 
+            if expected_origin is None:
+                return JSONResponse(
+                    {"detail": "Origine publique HTTPS non configurée."},
+                    status_code=503,
+                )
+            if request_origin is None or not hmac.compare_digest(
+                request_origin, expected_origin
+            ):
+                return JSONResponse(
+                    {"detail": "Origine de la requête non autorisée."},
+                    status_code=403,
+                )
 
-    motif: Optional[str] = Field(default=None, max_length=500)
+            # Login is protected by Origin because no application session exists yet.
+            # Every other mutation carrying an authenticated session must also
+            # prove possession of the separate CSRF cookie through the request header.
+            if (
+                request.url.path != "/api/auth/login"
+                and request.cookies.get(SESSION_COOKIE_NAME)
+                and not _csrf_tokens_match(request)
+            ):
+                return JSONResponse(
+                    {"detail": "Jeton CSRF invalide ou absent."},
+                    status_code=403,
+                )
 
+        return await call_next(request)
 
-def get_current_agent(as_login: Optional[str] = Query(default=None)) -> dict:
-    session_info = session_resolver.resolve(override_login=as_login)
-    login = session_info["login_windows"]
-    if not login:
-        raise HTTPException(status_code=401, detail="Session Windows introuvable.")
-
-    with db_manager.connect() as conn:
-        agent = AgentRepository(conn).find_active_by_login(login)
-
-    if not agent:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "message": "Session Windows non reconnue ou compte inactif.",
-                "login_windows": login,
-                "auth_mode": session_info["auth_mode"],
-            },
+    application.include_router(pages_router)
+    application.include_router(
+        build_auth_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+            get_identity_provider=get_identity_provider,
+            get_session_service_factory=get_session_service_factory,
         )
-    agent["_session_info"] = session_info
-    return agent
-
-
-@app.get("/")
-def serve_home():
-    path = HTML_DIR / "index.html"
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Fichier index.html introuvable.")
-    return FileResponse(path)
-
-
-@app.get("/dashboard/agent")
-def serve_agent_dashboard():
-    path = HTML_DIR / "agent" / "agent.html"
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Fichier agent.html introuvable.")
-    return FileResponse(path)
-
-
-@app.get("/api/auth/session")
-def get_session_and_profile(agent: dict = Depends(get_current_agent)):
-    session_info = agent["_session_info"]
-    role_code = agent["code_role"]
-
-    default_route = "/dashboard/agent"
-    if role_code == "ADMIN":
-        default_route = "/admin"
-    elif role_code == "SECRETARIAT":
-        default_route = "/secretariat"
-    elif role_code == "MANAGER":
-        default_route = "/manager"
-
-    n1_full_name = (
-        f"{agent.get('n1_prenom') or ''} {agent.get('n1_nom') or ''}".strip()
-        or None
+    )
+    application.include_router(build_agent_dashboard_router())
+    application.include_router(build_agent_positions_router())
+    application.include_router(build_agent_meals_router())
+    application.include_router(build_agent_preferences_router())
+    application.include_router(
+        build_admin_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+        )
+    )
+    application.include_router(
+        build_admin_services_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+        )
+    )
+    application.include_router(
+        build_manager_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+        )
+    )
+    application.include_router(
+        build_manager_delegations_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+        )
+    )
+    application.include_router(
+        build_secretariat_dashboard_router(
+            get_db_manager=get_db_manager,
+            get_current_agent=get_current_agent,
+        )
     )
 
-    return {
-        "authenticated": True,
-        "auth_mode": session_info["auth_mode"],
-        "system_login_windows": session_info["system_login_windows"],
-        "default_route": default_route,
-        "user": {
-            "id_agent": agent["id_agent"],
-            "matricule": agent["matricule"],
-            "login_windows": agent["login_windows"],
-            "nom": agent["nom"],
-            "prenom": agent["prenom"],
-            "email": agent["email"],
-            "service": {
-                "id_service": agent["id_service"],
-                "nom_service": agent["nom_service"],
-                "code_section": agent["code_section"],
-            },
-            "id_responsable_n1": agent["id_responsable_n1"],
-            "responsable_n1_nom": n1_full_name,
-            "responsable_n1": {
-                "id_agent": agent["id_responsable_n1"],
-                "nom_complet": n1_full_name,
-            "soldes": {
-                "conges": agent["solde_conges"],
-                "rtt": agent["solde_rtt"],
-            },
-            "role": {
-                "id_role": agent["id_role"],
-                "code_role": agent["code_role"],
-                "libelle": agent["libelle_role"],
-                "permissions": {
-                    "peut_valider": bool(agent["peut_valider"]),
-                    "vue_globale": bool(agent["vue_globale"]),
-                    "acces_admin": bool(agent["acces_admin"]),
-                },
-            },
-        },
-    }
+    # Expose /html/... for the agent workspace scripts and HTML fragments.
+    application.mount("/html", StaticFiles(directory=HTML_DIR), name="html")
+
+    return application
 
 
-@app.get("/api/agent/dashboard")
-def get_agent_dashboard(
-    month: Optional[str] = Query(default=None, description="Format YYYY-MM"),
-    agent: dict = Depends(get_current_agent),
-):
-    today = date.today()
-    if month:
-        year, m = map(int, month.split("-"))
-    else:
-        year, m = today.year, today.month
-
-    month_start = date(year, m, 1).isoformat()
-    month_end = date(year + 1, 1, 1).isoformat() if m == 12 else date(year, m + 1, 1).isoformat()
-
-    n1_full_name = (
-        f"{agent.get('n1_prenom') or ''} {agent.get('n1_nom') or ''}".strip()
-        or None
-    )
-    user_payload = {k: v for k, v in agent.items() if k != "_session_info"}
-    user_payload["responsable_n1_nom"] = n1_full_name
-    user_payload["responsable_n1"] = {
-        "id_agent": agent.get("id_responsable_n1"),
-        "nom_complet": n1_full_name,
-    }
-
-    with db_manager.connect() as conn:
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-
-        types_positions = [
-            dict(r)
-            for r in cur.execute(
-                """
-                SELECT id_type_position, code_type, libelle, categorie, couleur_hex,
-                       compte_rationnaire, necessite_validation, id_workflow_defaut
-                FROM types_positions
-                WHERE actif = 1
-                  AND UPPER(code_type) NOT LIKE '%CONGE%'
-                  AND UPPER(code_type) NOT LIKE '%RTT%'
-                  AND UPPER(code_type) NOT LIKE '%A REVOIR%'
-                  AND UPPER(code_type) NOT LIKE '%A_REVOIR%'
-                  AND UPPER(COALESCE(categorie, '')) NOT LIKE '%CONGE%'
-                  AND UPPER(COALESCE(categorie, '')) NOT LIKE '%RTT%'
-                  AND UPPER(COALESCE(categorie, '')) NOT LIKE '%A REVOIR%'
-                  AND UPPER(COALESCE(categorie, '')) NOT LIKE '%A_REVOIR%'
-                  AND UPPER(libelle) NOT LIKE '%À REVOIR%'
-                  AND UPPER(libelle) NOT LIKE '%A REVOIR%'
-                ORDER BY id_type_position;
-                """
-            ).fetchall()
-        ]
-
-        positions = [
-            dict(r)
-            for r in cur.execute(
-                """
-                SELECT p.id_position,
-                       p.id_agent,
-                       p.id_type_position,
-                       tp.code_type,
-                       tp.libelle AS type_libelle,
-                       tp.categorie,
-                       tp.couleur_hex,
-                       p.date_debut,
-                       p.demi_journee_debut,
-                       p.date_fin,
-                       p.demi_journee_fin,
-                       p.motif,
-                       p.statut_global,
-                       p.etape_courante,
-                       p.date_saisie
-                FROM positions_administratives p
-                JOIN types_positions tp ON p.id_type_position = tp.id_type_position
-                WHERE p.id_agent = ?
-                  AND UPPER(TRIM(COALESCE(p.statut_global, ''))) NOT IN (
-                      'REFUSE', 'REFUSEE', 'REFUSÉ', 'REFUSÉE',
-                      'ANNULE', 'ANNULEE', 'ANNULÉ', 'ANNULÉE'
-                  )
-                  AND UPPER(COALESCE(p.statut_global, '')) NOT LIKE '%A REVOIR%'
-                  AND UPPER(COALESCE(p.statut_global, '')) NOT LIKE '%À REVOIR%'
-                  AND UPPER(tp.code_type) NOT LIKE '%A REVOIR%'
-                  AND UPPER(tp.code_type) NOT LIKE '%A_REVOIR%'
-                  AND UPPER(tp.libelle) NOT LIKE '%À REVOIR%'
-                  AND UPPER(tp.libelle) NOT LIKE '%A REVOIR%'
-                  AND (
-                      NOT (
-                          UPPER(tp.code_type) LIKE '%EXCEP%'
-                          OR UPPER(COALESCE(tp.categorie, '')) LIKE '%EXCEP%'
-                          OR UPPER(tp.libelle) LIKE '%EXCEPTIONNEL%'
-                      )
-                      OR UPPER(TRIM(COALESCE(p.statut_global, ''))) IN (
-                          'VALIDE', 'VALIDEE', 'VALIDÉ', 'VALIDÉE'
-                      )
-                  )
-                SELECT p.id_position, p.id_agent, p.id_type_position,
-                       tp.code_type, tp.libelle AS type_libelle, tp.categorie, tp.couleur_hex,
-                       p.date_debut, p.demi_journee_debut, p.date_fin, p.demi_journee_fin,
-                       p.motif, p.statut_global, p.etape_courante, p.date_saisie
-                FROM positions_administratives p
-                JOIN types_positions tp ON p.id_type_position = tp.id_type_position
-                WHERE p.id_agent = ?
-                ORDER BY p.date_debut DESC, p.id_position DESC;
-                """,
-                (agent["id_agent"],),
-            ).fetchall()
-        ]
-
-        planning_rows = [
-            dict(r)
-            for r in cur.execute(
-                """
-                SELECT p.id_position,
-                       tp.code_type,
-                       tp.libelle,
-                       tp.categorie,
-                       tp.couleur_hex,
-                       p.date_debut,
-                       p.date_fin,
-                       p.statut_global,
-                       p.motif
-                FROM positions_administratives p
-                JOIN types_positions tp ON p.id_type_position = tp.id_type_position
-                WHERE p.id_agent = ?
-                  AND p.date_debut < ?
-                  AND p.date_fin >= ?
-                  AND UPPER(TRIM(COALESCE(p.statut_global, ''))) NOT IN (
-                      'REFUSE', 'REFUSEE', 'REFUSÉ', 'REFUSÉE',
-                      'ANNULE', 'ANNULEE', 'ANNULÉ', 'ANNULÉE'
-                  )
-                  AND UPPER(COALESCE(p.statut_global, '')) NOT LIKE '%A REVOIR%'
-                  AND UPPER(COALESCE(p.statut_global, '')) NOT LIKE '%À REVOIR%'
-                  AND UPPER(tp.code_type) NOT LIKE '%A REVOIR%'
-                  AND UPPER(tp.code_type) NOT LIKE '%A_REVOIR%'
-                  AND UPPER(tp.libelle) NOT LIKE '%À REVOIR%'
-                  AND UPPER(tp.libelle) NOT LIKE '%A REVOIR%'
-                  AND (
-                      NOT (
-                          UPPER(tp.code_type) LIKE '%EXCEP%'
-                          OR UPPER(COALESCE(tp.categorie, '')) LIKE '%EXCEP%'
-                          OR UPPER(tp.libelle) LIKE '%EXCEPTIONNEL%'
-                      )
-                      OR UPPER(TRIM(COALESCE(p.statut_global, ''))) IN (
-                          'VALIDE', 'VALIDEE', 'VALIDÉ', 'VALIDÉE'
-                      )
-                  )
-                SELECT p.id_position, tp.code_type, tp.libelle, tp.categorie, tp.couleur_hex,
-                       p.date_debut, p.date_fin, p.statut_global
-                FROM positions_administratives p
-                JOIN types_positions tp ON p.id_type_position = tp.id_type_position
-                WHERE p.id_agent = ?
-                  AND p.statut_global NOT IN ('REFUSE', 'ANNULE')
-                  AND p.date_debut < ?
-                  AND p.date_fin >= ?
-                ORDER BY p.date_debut;
-                """,
-                (agent["id_agent"], month_end, month_start),
-            ).fetchall()
-        ]
-
-        absence_requests = [
-            dict(r)
-            for r in cur.execute(
-                """
-                SELECT p.id_position,
-                       p.id_agent,
-                       p.id_type_position,
-                       tp.code_type,
-                       tp.libelle AS type_libelle,
-                       tp.categorie,
-                       tp.couleur_hex,
-                       p.date_debut,
-                       p.demi_journee_debut,
-                       p.date_fin,
-                       p.demi_journee_fin,
-                       p.motif,
-                       p.statut_global,
-                       p.etape_courante,
-                       p.date_saisie
-                FROM positions_administratives p
-                JOIN types_positions tp ON p.id_type_position = tp.id_type_position
-                WHERE p.id_agent = ?
-                  AND (
-                      UPPER(COALESCE(tp.categorie, '')) LIKE '%ABS%'
-                      OR UPPER(COALESCE(tp.code_type, '')) LIKE '%ABS%'
-                  )
-                  AND UPPER(TRIM(COALESCE(p.statut_global, ''))) NOT IN (
-                      'REFUSE', 'REFUSEE', 'REFUSÉ', 'REFUSÉE',
-                      'ANNULE', 'ANNULEE', 'ANNULÉ', 'ANNULÉE'
-                  )
-                  AND UPPER(COALESCE(p.statut_global, '')) NOT LIKE '%A REVOIR%'
-                  AND UPPER(COALESCE(p.statut_global, '')) NOT LIKE '%À REVOIR%'
-                ORDER BY p.date_debut DESC, p.id_position DESC;
-                """,
-                (agent["id_agent"],),
-            ).fetchall()
-        ]
-
-    return {
-        "month": f"{year:04d}-{m:02d}",
-        "user": user_payload,
-        "types_positions": types_positions,
-        "positions": positions,
-        "absence_requests": absence_requests,
-    return {
-        "month": f"{year:04d}-{m:02d}",
-        "user": agent,
-        "types_positions": types_positions,
-        "positions": positions,
-        "planning": planning_rows,
-    }
-
-
-@app.post("/api/positions", status_code=201)
-def create_position(
-    payload: PositionCreateRequest,
-    agent: dict = Depends(get_current_agent),
-):
-    with db_manager.connect() as conn:
-        try:
-            _verifier_plafond_absence_exceptionnelle(
-                conn=conn,
-                id_agent=agent["id_agent"],
-                code_type=payload.code_type,
-                date_debut=payload.date_debut,
-                date_fin=payload.date_fin,
-                duree_heures=payload.duree_heures,
-            )
-            service = PositionService(conn)
-        service = PositionService(conn)
-        try:
-            return service.create_position(
-                agent=agent,
-                code_type=payload.code_type,
-                date_debut=payload.date_debut,
-                date_fin=payload.date_fin,
-                demi_journee_debut=payload.demi_journee_debut,
-                demi_journee_fin=payload.demi_journee_fin,
-                motif=payload.motif,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc))
-
-
-@app.patch("/api/agent/settings/colors")
-def update_position_colors(
-    payload: PositionColorUpdateRequest,
-    agent: dict = Depends(get_current_agent),
-):
-    with db_manager.connect() as conn:
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        row = cur.execute(
-            "SELECT id_type_position FROM types_positions WHERE id_type_position = ? AND actif = 1;",
-            (payload.id_type_position,),
-        ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Type de position introuvable.")
-
-        cur.execute(
-            "UPDATE types_positions SET couleur_hex = ? WHERE id_type_position = ?;",
-            (payload.couleur_hex.upper(), payload.id_type_position),
-        )
-        conn.commit()
-
-        updated_types = [
-            dict(r)
-            for r in cur.execute(
-                """
-                SELECT id_type_position, code_type, libelle, categorie, couleur_hex,
-                       compte_rationnaire, necessite_validation, id_workflow_defaut
-                FROM types_positions
-                WHERE actif = 1
-                ORDER BY id_type_position;
-                """
-            ).fetchall()
-        ]
-
-    return {"updated": True, "types_positions": updated_types}
-            raise HTTPException(status_code=404, detail=str(exc))
+app = create_app()

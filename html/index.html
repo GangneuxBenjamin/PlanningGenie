@@ -4,204 +4,135 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Information Préalable — Connexion Sécurisée | École du Génie</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            marianne: {
-              blue: "#000091",
-              blueHover: "#1212ff",
-              red: "#e1000f",
-              bg: "#f5f6fa",
-              surface: "#ffffff",
-              border: "#d9dce6",
-              text: "#161616",
-              muted: "#575a66"
-            }
-          }
-        }
-      }
-    };
-  </script>
+  <link rel="stylesheet" href="/html/assets/css/planninggenie.css" />
+  <link rel="stylesheet" href="/html/assets/css/pg-shell.css?v=1" />
 </head>
-<body class="min-h-screen bg-marianne-bg text-marianne-text flex flex-col">
+<body class="pg-body">
 
-  <!-- Bandeau supérieur façon portail / navigateur -->
-  <div class="bg-[#e8eaf2] border-b border-marianne-border px-4 py-1.5 text-xs text-marianne-muted flex flex-wrap items-center justify-between gap-2">
-    <div class="flex items-center gap-2 font-mono truncate">
-      <span class="inline-block w-2 h-2 rounded-full bg-emerald-600"></span>
-      <span>portail.armees.gouv.fr/information-prealable</span>
+  <!-- En-tête commun identique à l'Espace Agent -->
+  <header class="pg-header">
+    <div class="pg-header-inner">
+      <div class="pg-brand-wrap">
+        <div class="pg-brand">
+          <div class="pg-brand-rf">République<br>Française</div>
+          <div class="pg-brand-flag"><span></span><span></span><span></span></div>
+          <div class="pg-brand-min">Ministère<br>des Armées</div>
+        </div>
+        <div>
+          <p class="pg-eyebrow">École du Génie — Gestion du Personnel</p>
+          <h1 class="pg-h1">Accès Réservé — Authentification Sécurisée</h1>
+        </div>
+      </div>
+
+      <div class="pg-header-actions">
+        <span id="session-badge" class="pg-identity">Session détectée : vérification...</span>
+      </div>
     </div>
-    <div id="session-badge" class="font-mono text-[11px] bg-white border border-marianne-border px-2 py-0.5 rounded">
-      Session détectée : vérification...
+  </header>
+
+  <!-- Bandeau bleu commun -->
+  <div class="pg-band">
+    <div class="pg-band-inner">
+      <p class="pg-crumbs">Accueil › Authentification › Information préalable</p>
+      <h2 class="pg-band-title">Information Préalable à la Connexion</h2>
     </div>
   </div>
 
-  <!-- En-tête officiel République Française / Ministère des Armées -->
-  <header class="bg-white border-b border-marianne-border">
-    <div class="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div class="flex items-center gap-4">
-        <!-- Bloc marque République Française -->
-        <div class="leading-tight select-none pr-4 border-r border-marianne-border">
-          <div class="text-[11px] font-extrabold tracking-wide text-marianne-text uppercase">République</div>
-          <div class="text-[11px] font-extrabold tracking-wide text-marianne-text uppercase">Française</div>
-          <div class="mt-1 flex h-1.5 w-8 overflow-hidden rounded-[1px]">
-            <span class="w-1/3 bg-marianne-blue"></span>
-            <span class="w-1/3 bg-white border-y border-slate-200"></span>
-            <span class="w-1/3 bg-marianne-red"></span>
-          </div>
-          <div class="mt-1 text-[9px] font-semibold tracking-wider text-marianne-muted uppercase leading-tight">
-            Ministère<br />des Armées
-          </div>
-        </div>
-
-        <div>
-          <p class="text-[11px] font-semibold uppercase tracking-wider text-marianne-blue">
-            École du Génie — Gestion du Personnel
-          </p>
-          <h1 class="text-lg sm:text-xl font-bold text-marianne-text">
-            Accès Réservé — Authentification Sécurisée
-          </h1>
-        </div>
-      </div>
-
-      <span class="inline-flex items-center self-start sm:self-auto text-xs font-medium bg-blue-50 text-marianne-blue border border-blue-200 px-3 py-1 rounded">
-        Windows
-      </span>
-    </div>
-    <div class="h-1 w-full bg-marianne-blue"></div>
-  </header>
-
   <!-- Contenu principal -->
-  <main class="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-8">
-    <section class="bg-white border border-marianne-border rounded-md shadow-sm overflow-hidden">
-      <!-- Titre de la carte -->
-      <div class="px-6 py-4 border-b border-marianne-border bg-[#fafbfe] flex items-center gap-3">
-        <div class="w-8 h-8 rounded bg-amber-100 text-amber-800 flex items-center justify-center font-bold shrink-0">
-          !
-        </div>
-        <div>
-          <h2 class="text-base font-bold text-marianne-text">Information Préalable à la Connexion</h2>
-          <p class="text-xs text-marianne-muted">Vérification automatique de votre identité de session</p>
-        </div>
-      </div>
-
-      <!-- Corps explicatif -->
-      <div class="p-6 space-y-5 text-sm leading-relaxed text-marianne-text">
-        <p>
-          Vous allez être authentifié(e) automatiquement via votre <strong>session Windows active </strong>.
-          Cette procédure garantit la sécurité et la traçabilité de l'accès aux positions administratives du personnel
-          de l'<strong>École du Génie</strong>. Aucun identifiant ou mot de passe manuel n'est requis pour cette étape.
-        </p>
-
-        <div class="bg-marianne-bg border-l-4 border-marianne-blue p-4 rounded-r text-xs sm:text-sm text-marianne-muted">
-          En accédant à ce service, vous confirmez avoir pris connaissance des conditions d'utilisation,
-          de la charte informatique et de la politique de protection des données personnelles.
-        </div>
-
-        <!-- Consentement -->
-        <label class="flex items-start gap-3 cursor-pointer select-none pt-1">
-          <input
-            id="accept-policy"
-            type="checkbox"
-            checked
-            class="mt-1 h-4 w-4 rounded border-gray-300 text-marianne-blue focus:ring-marianne-blue"
-          />
-          <span class="text-xs sm:text-sm text-marianne-text">
-            J'accepte les conditions d'utilisation et la politique de confidentialité applicables au traitement des données RH.
+  <main class="pg-layout">
+    <div class="pg-content" style="max-width: 860px; margin: 0 auto; width: 100%;">
+      <section class="bg-white border border-marianne-border rounded overflow-hidden">
+        <!-- Titre de la carte -->
+        <div class="p-4 border-b border-marianne-border bg-slate-50 flex items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-bold text-marianne-text">Information Préalable à la Connexion</h2>
+            <p class="text-xs text-marianne-muted">Vérification automatique de votre identité de session</p>
+          </div>
+          <span class="text-xs font-semibold text-marianne-blue bg-blue-50 border border-marianne-border px-2 py-1 rounded">
+            Windows
           </span>
-        </label>
-
-        <!-- Zone d'état / erreur -->
-        <div id="auth-feedback" class="hidden rounded border px-4 py-3 text-xs sm:text-sm"></div>
-
-        <!-- Actions principales -->
-        <div class="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-t border-marianne-border">
-          <button
-            id="btn-cancel"
-            type="button"
-            class="px-4 py-2.5 text-sm font-medium rounded border border-marianne-blue text-marianne-blue bg-white hover:bg-blue-50 transition"
-          >
-            Annuler et retourner au portail général
-          </button>
-
-          <button
-            id="btn-proceed"
-            type="button"
-            class="px-5 py-2.5 text-sm font-semibold rounded bg-marianne-blue text-white hover:bg-marianne-blueHover disabled:opacity-50 transition"
-          >
-            Procéder à la connexion
-          </button>
         </div>
-      </div>
 
-      <!-- Liens institutionnels bas de carte -->
-      <div class="px-6 py-3 bg-[#fafbfe] border-t border-marianne-border flex flex-wrap items-center justify-between gap-3 text-xs text-marianne-muted">
-        <div class="flex flex-wrap gap-4">
-          <a href="#mentions-legales" onclick="showInfoModal('Mentions Légales & Politique de Données', 'Application locale de gestion des positions administratives — École du Génie (Ministère des Armées). Les actions sont journalisées à des fins d’audit.')" class="underline hover:text-marianne-blue">
-            Mentions Légales et Politique de Données
-          </a>
-          <a href="#charte" onclick="showInfoModal('Charte d’Utilisation', 'L’accès est réservé au personnel autorisé via la session poste. Toute consultation ou modification hors périmètre est proscrite.')" class="underline hover:text-marianne-blue">
-            Charte d'Utilisation
+        <!-- Corps explicatif -->
+        <div class="p-5 space-y-4 text-sm text-marianne-text">
+          <p>
+            Vous allez être authentifié(e) automatiquement via votre <strong>session Windows active</strong>.
+            Cette procédure garantit la sécurité et la traçabilité de l'accès aux positions administratives du personnel
+            de l'<strong>École du Génie</strong>. Aucun identifiant ou mot de passe manuel n'est requis pour cette étape.
+          </p>
+
+          <div class="bg-marianne-bg border border-marianne-border rounded p-4 text-xs text-marianne-muted" style="border-left: 4px solid var(--pg-marianne-blue);">
+            En accédant à ce service, vous confirmez avoir pris connaissance des conditions d'utilisation,
+            de la charte informatique et de la politique de protection des données personnelles.
+          </div>
+
+          <!-- Consentement -->
+          <label class="flex items-start gap-2 cursor-pointer select-none">
+            <input
+              id="accept-policy"
+              type="checkbox"
+              checked
+              style="margin-top: 2px;"
+            />
+            <span class="text-xs text-marianne-text">
+              J'accepte les conditions d'utilisation et la politique de confidentialité applicables au traitement des données RH.
+            </span>
+          </label>
+
+          <!-- Zone d'état / erreur -->
+          <div id="auth-feedback" class="hidden rounded border px-4 py-3 text-xs"></div>
+
+          <!-- Actions principales -->
+          <div class="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-marianne-border">
+            <button
+              id="btn-cancel"
+              type="button"
+              class="pg-btn pg-btn--secondary"
+            >
+              Annuler et retourner au portail général
+            </button>
+
+            <button
+              id="btn-proceed"
+              type="button"
+              class="pg-btn pg-btn--primary"
+            >
+              Procéder à la connexion
+            </button>
+          </div>
+
+          <div id="dev-test-login" class="hidden border border-amber-200 bg-amber-50 rounded p-4">
+            <div class="font-semibold text-xs uppercase tracking-wide text-amber-900">Mode test local — profils fictifs</div>
+            <p class="mt-1 text-xs text-amber-800">Disponible uniquement lorsque le serveur est explicitement configuré en développement. Choisissez un profil pour ouvrir sa session.</p>
+            <div id="dev-test-users" class="mt-2 flex flex-wrap gap-2"></div>
+          </div>
+        </div>
+
+        <!-- Liens institutionnels bas de carte -->
+        <div class="px-4 py-3 bg-slate-50 border-t border-marianne-border flex flex-wrap items-center justify-between gap-3 text-xs text-marianne-muted">
+          <div class="flex flex-wrap gap-4">
+            <a href="#mentions-legales" onclick="showInfoModal('Mentions Légales & Politique de Données', 'Application locale de gestion des positions administratives — École du Génie (Ministère des Armées). Les actions sont journalisées à des fins d’audit.')" class="text-marianne-blue">
+              Mentions Légales et Politique de Données
+            </a>
+            <a href="#charte" onclick="showInfoModal('Charte d’Utilisation', 'L’accès est réservé au personnel autorisé via la session poste. Toute consultation ou modification hors périmètre est proscrite.')" class="text-marianne-blue">
+              Charte d'Utilisation
+            </a>
+          </div>
+          <a href="#assistance" onclick="showInfoModal('Assistance Technique', 'En cas de session non reconnue ou de problème d’accès, contactez l’administrateur système ou le secrétariat de votre section.')" class="text-marianne-blue">
+            Assistance Technique
           </a>
         </div>
-        <a href="#assistance" onclick="showInfoModal('Assistance Technique', 'En cas de session non reconnue ou de problème d’accès, contactez l’administrateur système ou le secrétariat de votre section.')" class="underline hover:text-marianne-blue">
-          Assistance Technique
-        </a>
-      </div>
-    </section>
-
-    <!-- Bloc de test / simulation (utile en développement local) -->
-    <section id="dev-override-box" class="mt-6 bg-white border border-dashed border-slate-300 rounded-md p-4 text-xs">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <span class="font-semibold text-marianne-text uppercase tracking-wide">
-          Mode test local (simulation de session Windows)
-        </span>
-        <span class="text-marianne-muted">Désactivé en production si <code class="font-mono">ALLOW_LOGIN_OVERRIDE=false</code></span>
-      </div>
-
-      <div class="flex flex-wrap gap-2 mb-3">
-        <button type="button" data-login="j.dupont" class="preset-btn px-2.5 py-1 rounded border border-marianne-border hover:bg-slate-100 font-mono">
-          j.dupont (Agent)
-        </button>
-        <button type="button" data-login="p.martin" class="preset-btn px-2.5 py-1 rounded border border-marianne-border hover:bg-slate-100 font-mono">
-          p.martin (Manager N+1)
-        </button>
-        <button type="button" data-login="s.bernard" class="preset-btn px-2.5 py-1 rounded border border-marianne-border hover:bg-slate-100 font-mono">
-          s.bernard (Secrétariat)
-        </button>
-        <button type="button" data-login="admin_tartenson" class="preset-btn px-2.5 py-1 rounded border border-marianne-border hover:bg-slate-100 font-mono">
-          admin_tartenson (Admin)
-        </button>
-      </div>
-
-      <div class="flex gap-2">
-        <input
-          id="custom-login-input"
-          type="text"
-          placeholder="Ex. j.dupont ou login_inconnu"
-          class="flex-1 px-3 py-1.5 rounded border border-marianne-border font-mono text-xs focus:outline-none focus:border-marianne-blue"
-        />
-        <button
-          id="btn-test-custom"
-          type="button"
-          class="px-3 py-1.5 rounded bg-slate-800 text-white hover:bg-slate-700 font-medium"
-        >
-          Tester ce login
-        </button>
-      </div>
-    </section>
+      </section>
+    </div>
   </main>
 
   <!-- Modale simple d'information -->
-  <div id="info-modal" class="hidden fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-    <div class="bg-white border border-marianne-border rounded-md max-w-md w-full p-5 shadow-lg space-y-3">
+  <div id="info-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" style="background: rgba(15, 23, 42, 0.45);">
+    <div class="bg-white border border-marianne-border rounded p-5 shadow-xl space-y-3" style="max-width: 440px; width: 100%;">
       <h3 id="modal-title" class="text-base font-bold text-marianne-text"></h3>
-      <p id="modal-body" class="text-sm text-marianne-muted leading-relaxed"></p>
-      <div class="pt-2 text-right">
-        <button type="button" onclick="closeInfoModal()" class="px-4 py-1.5 text-sm font-medium rounded bg-marianne-blue text-white hover:bg-marianne-blueHover">
+      <p id="modal-body" class="text-sm text-marianne-muted"></p>
+      <div class="pt-2 flex justify-end">
+        <button type="button" onclick="closeInfoModal()" class="pg-btn pg-btn--primary">
           Fermer
         </button>
       </div>
@@ -214,17 +145,17 @@
     const btnProceed = document.getElementById("btn-proceed");
     const btnCancel = document.getElementById("btn-cancel");
     const authFeedback = document.getElementById("auth-feedback");
-    const customLoginInput = document.getElementById("custom-login-input");
-    const btnTestCustom = document.getElementById("btn-test-custom");
+    const devTestLogin = document.getElementById("dev-test-login");
+    const devTestUsers = document.getElementById("dev-test-users");
 
     function showFeedback(type, message) {
-      authFeedback.classList.remove("hidden", "bg-red-50", "border-red-300", "text-red-800", "bg-emerald-50", "border-emerald-300", "text-emerald-800", "bg-amber-50", "border-amber-300", "text-amber-800");
+      authFeedback.classList.remove("hidden", "bg-red-50", "border-red-300", "text-red-800", "bg-emerald-50", "border-emerald-300", "text-emerald-800", "bg-amber-50", "border-amber-200", "text-amber-800");
       if (type === "error") {
         authFeedback.classList.add("bg-red-50", "border-red-300", "text-red-800");
       } else if (type === "success") {
         authFeedback.classList.add("bg-emerald-50", "border-emerald-300", "text-emerald-800");
       } else {
-        authFeedback.classList.add("bg-amber-50", "border-amber-300", "text-amber-800");
+        authFeedback.classList.add("bg-amber-50", "border-amber-200", "text-amber-800");
       }
       authFeedback.textContent = message;
     }
@@ -239,41 +170,43 @@
       document.getElementById("info-modal").classList.add("hidden");
     }
 
-    async function authenticate(overrideLogin = null) {
+    async function authenticate(testLogin = null) {
       if (!acceptCheckbox.checked) {
-        showFeedback("warning", "Veuillez cocher l'acceptation des conditions d'utilisation avant de continuer.");
+        showFeedback("warning", "Veuillez accepter les conditions d'utilisation avant de continuer.");
         return;
       }
-
       btnProceed.disabled = true;
       btnProceed.textContent = "Connexion en cours...";
-
       try {
-        const url = overrideLogin
-          ? `/api/auth/session?as_login=${encodeURIComponent(overrideLogin)}`
-          : "/api/auth/session";
-
-        const response = await fetch(url, { credentials: "same-origin" });
-        const data = await response.json();
-
-        if (!response.ok) {
-          const detail = data.detail;
-          const msg = typeof detail === "object" && detail?.message
-            ? `${detail.message} (session détectée : ${detail.login_windows || "inconnue"})`
-            : (detail || `Erreur d'authentification (HTTP ${response.status}).`);
-          showFeedback("error", msg);
+        const headers = testLogin ? { "X-Planning-Genie-Test-Login": testLogin } : {};
+        const loginResponse = await fetch("/api/auth/login", {
+          method: "POST",
+          credentials: "same-origin",
+          headers
+        });
+        const loginData = await loginResponse.json().catch(() => ({}));
+        if (!loginResponse.ok) {
+          const detail = loginData.detail;
+          showFeedback("error", typeof detail === "string" ? detail : "Erreur d'authentification (HTTP " + loginResponse.status + ").");
           return;
         }
-
-        // Sauvegarde légère de la session courante pour les écrans suivants
-        sessionStorage.setItem("planning_genie_session", JSON.stringify(data));
-        showFeedback("success", `Authentifié : ${data.user.prenom} ${data.user.nom} (${data.user.role.libelle}). Redirection...`);
-
-        // Si la route cible n'existe pas encore côté serveur, on affiche l'info clairement
-        setTimeout(() => {
-          window.location.href = data.default_route;
-        }, 500);
-      } catch (err) {
+        const sessionResponse = await fetch("/api/auth/session", { method: "GET", credentials: "same-origin" });
+        const profile = await sessionResponse.json().catch(() => ({}));
+        if (!sessionResponse.ok) {
+          const detail = profile.detail;
+          showFeedback("error", typeof detail === "string" ? detail : "Impossible de récupérer le profil (HTTP " + sessionResponse.status + ").");
+          return;
+        }
+        if (!profile.authenticated || !profile.user || !profile.default_route) {
+          showFeedback("error", "Le serveur a retourné un profil de session incomplet.");
+          return;
+        }
+        const user = profile.user;
+        const fullName = ((user.prenom || "") + " " + (user.nom || "")).trim();
+        const role = user.role?.libelle || "rôle non défini";
+        showFeedback("success", "Authentifié : " + (fullName || user.login_windows) + " (" + role + "). Redirection...");
+        window.setTimeout(() => window.location.assign(profile.default_route), 500);
+      } catch {
         showFeedback("error", "Impossible de joindre le serveur d'authentification.");
       } finally {
         btnProceed.disabled = false;
@@ -281,41 +214,50 @@
       }
     }
 
-    async function inspectSystemSession() {
+    async function loadDevelopmentTestUsers() {
       try {
-        const res = await fetch("/api/auth/session");
-        const data = await res.json();
-        const sysLogin = data.system_login_windows || data.detail?.login_windows || "non détectée";
-        sessionBadge.textContent = `Session système : ${sysLogin}`;
+        const response = await fetch("/api/auth/dev-users", { credentials: "same-origin" });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!data.enabled || !Array.isArray(data.users) || data.users.length === 0) return;
+
+        devTestUsers.replaceChildren();
+        data.users.forEach((user) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "pg-btn pg-btn--secondary";
+          button.textContent = user.prenom + " " + user.nom + " — " + user.role;
+          button.addEventListener("click", () => authenticate(user.login_windows));
+          devTestUsers.appendChild(button);
+        });
+        devTestLogin.classList.remove("hidden");
       } catch {
-        sessionBadge.textContent = "Session système : hors ligne";
+        // The test-login endpoint is intentionally absent outside local development.
       }
     }
 
-    btnProceed.addEventListener("click", () => authenticate(null));
+    async function inspectSystemSession() {
+      try {
+        const res = await fetch("/api/auth/session", { method: "GET", credentials: "same-origin" });
+        if (!res.ok) { sessionBadge.textContent = "Authentification requise"; return; }
+        const profile = await res.json();
+        const user = profile.user || {};
+        sessionBadge.textContent = profile.authenticated
+          ? "Session active : " + (user.login_windows || "utilisateur authentifié")
+          : "Authentification requise";
+      } catch {
+        sessionBadge.textContent = "Serveur indisponible";
+      }
+    }
+
+    btnProceed.addEventListener("click", () => authenticate());
 
     btnCancel.addEventListener("click", () => {
-      showFeedback("warning", "Connexion annulée. Vous pouvez fermer cet onglet ou sélectionner un profil de test.");
-    });
-
-    document.querySelectorAll(".preset-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const login = btn.dataset.login;
-        customLoginInput.value = login;
-        authenticate(login);
-      });
-    });
-
-    btnTestCustom.addEventListener("click", () => {
-      const val = customLoginInput.value.trim();
-      if (!val) {
-        showFeedback("warning", "Saisissez un login Windows à tester.");
-        return;
-      }
-      authenticate(val);
+      showFeedback("warning", "Connexion annulée. Vous pouvez fermer cet onglet.");
     });
 
     inspectSystemSession();
+    loadDevelopmentTestUsers();
   </script>
 </body>
 </html>

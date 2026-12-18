@@ -30,10 +30,7 @@ export class TabNavigator {
 
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = btn.dataset.tab === tabName;
-      btn.classList.toggle("bg-marianne-blue", active);
-      btn.classList.toggle("text-white", active);
-      btn.classList.toggle("text-marianne-text", !active);
-      btn.classList.toggle("hover:bg-slate-100", !active);
+      btn.classList.toggle("is-active", active);
     });
 
     if (typeof this.onTabChange === "function") {

@@ -1,3 +1,5 @@
+import { formatDateFr } from "./agent-calendar.js";
+
 export class PositionFormController {
   constructor(apiClient, onSuccess) {
     this.apiClient = apiClient;
@@ -6,8 +8,17 @@ export class PositionFormController {
     this.maxHoursPerDay = 2;
   }
 
+  setMaxHoursPerDay(hours) {
+    const parsed = Number(hours);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      this.maxHoursPerDay = parsed;
+      this.syncEndTimeLimit();
+    }
+  }
+
   setExistingPositions(positions) {
     this.existingPositions = Array.isArray(positions) ? positions : [];
+    this.syncEndTimeLimit();
   }
 
   populateTypes(typesPositions) {
@@ -156,6 +167,12 @@ export class PositionFormController {
         return;
       }
 
+      if (!motifRaw) {
+        this.showFeedback("error", "Veuillez renseigner un motif pour la demande d'absence.");
+        document.getElementById("motif")?.focus();
+        return;
+      }
+
       const startMin = this.parseTimeToMinutes(heureDebut);
       const endMin = this.parseTimeToMinutes(heureFin);
 
@@ -167,8 +184,8 @@ export class PositionFormController {
       const dureeHeures = (endMin - startMin) / 60;
       if (dureeHeures > this.maxHoursPerDay + 1e-9) {
         this.showFeedback(
-            "error",
-            `Créneau trop long (${dureeHeures.toFixed(2)} h) : maximum ${this.maxHoursPerDay} h par jour.`
+          "error",
+          `Créneau trop long (${dureeHeures.toFixed(2)} h) : maximum ${this.maxHoursPerDay} h par jour.`
         );
         return;
       }
@@ -176,8 +193,8 @@ export class PositionFormController {
       const alreadyBooked = this.getBookedHoursOnDate(dateAbsence);
       if (alreadyBooked + dureeHeures > this.maxHoursPerDay + 1e-9) {
         this.showFeedback(
-            "error",
-            `Cumul dépassé le ${dateAbsence} : déjà ${alreadyBooked.toFixed(2)} h enregistrée(s), impossible d'ajouter ${dureeHeures.toFixed(2)} h (max ${this.maxHoursPerDay} h/jour).`
+          "error",
+          `Cumul dépassé le ${formatDateFr(dateAbsence)} : déjà ${alreadyBooked.toFixed(2)} h enregistrée(s), impossible d'ajouter ${dureeHeures.toFixed(2)} h (max ${this.maxHoursPerDay} h/jour).`
         );
         return;
       }
@@ -194,18 +211,18 @@ export class PositionFormController {
       };
 
       try {
-        const {ok, data} = await this.apiClient.createPosition(payload);
+        const { ok, data } = await this.apiClient.createPosition(payload);
         if (!ok) {
           const detailMsg = typeof data?.detail === "string"
-              ? data.detail
-              : JSON.stringify(data?.detail || "Erreur lors de l'enregistrement.");
+            ? data.detail
+            : JSON.stringify(data?.detail || "Erreur lors de l'enregistrement.");
           this.showFeedback("error", detailMsg);
           return;
         }
 
         this.showFeedback(
-            "success",
-            `Absence enregistrée le ${dateAbsence} (${heureDebut} – ${heureFin}) — Statut : ${data.statut_global}.`
+          "success",
+          `Absence enregistrée le ${formatDateFr(dateAbsence)} (${heureDebut} – ${heureFin}) — Statut : ${data.statut_global}.`
         );
 
         const motifEl = document.getElementById("motif");
@@ -218,6 +235,7 @@ export class PositionFormController {
         this.showFeedback("error", `Erreur réseau : ${err.message}`);
       }
     });
+
     const onTimeOrDateChange = () => this.syncEndTimeLimit();
     document.getElementById("date-absence")?.addEventListener("change", onTimeOrDateChange);
     document.getElementById("date-absence")?.addEventListener("input", onTimeOrDateChange);

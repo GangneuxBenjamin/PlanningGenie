@@ -1,0 +1,27 @@
+<section id="sec-panel-overview" class="sec-panel sec-card sec-card--flush">
+  <div class="sec-panel-header">
+    <div>
+      <h2 class="sec-panel-title">Situation administrative globale</h2>
+      <p id="sec-overview-scope" class="sec-panel-desc">Périmètre : Tous les services</p>
+    </div>
+    <div class="sec-export-group">
+      <span id="sec-agents-count" class="sec-muted">0 agent(s)</span>
+      <button type="button" data-export-tab="overview" data-export-fmt="csv" class="pg-btn pg-btn--secondary">Export CSV</button>
+      <button type="button" data-export-tab="overview" data-export-fmt="xlsx" class="pg-btn pg-btn--primary">Export XLSX</button>
+    </div>
+  </div>
+  <div class="sec-table-wrap">
+    <table class="sec-table sec-table--compact">
+      <thead>
+        <tr>
+          <th style="width: 30%;"><button type="button" data-sort="agent" class="sec-sort-btn">Agent <span data-sort-arrow="agent"></span></button></th>
+          <th style="width: 20%;"><button type="button" data-sort="service" class="sec-sort-btn">Service <span data-sort-arrow="service"></span></button></th>
+          <th style="width: 18%;"><button type="button" data-sort="n1" class="sec-sort-btn">Responsable N+1 <span data-sort-arrow="n1"></span></button></th>
+          <th style="width: 18%;"><button type="button" data-sort="position" class="sec-sort-btn">Position du jour <span data-sort-arrow="position"></span></button></th>
+          <th style="width: 14%;">Positions sur le mois</th>
+        </tr>
+      </thead>
+      <tbody id="sec-overview-tbody"></tbody>
+    </table>
+  </div>
+</section>

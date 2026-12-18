@@ -1,0 +1,49 @@
+<section id="sec-panel-absences" class="sec-panel sec-card sec-card--flush hidden">
+  <div class="sec-panel-header">
+    <div><h2 class="sec-panel-title">Absences, missions et demandes du mois</h2></div>
+    <div class="sec-export-group">
+      <button type="button" data-export-tab="absences" data-export-fmt="csv" class="pg-btn pg-btn--secondary">Export CSV</button>
+      <button type="button" data-export-tab="absences" data-export-fmt="xlsx" class="pg-btn pg-btn--primary">Export XLSX</button>
+    </div>
+  </div>
+  <div class="sec-table-wrap">
+    <table class="sec-table">
+      <thead>
+        <tr><th>Agent</th><th>Service</th><th>Type</th><th>Du</th><th>Au</th><th>Statut</th></tr>
+      </thead>
+      <tbody id="sec-absences-tbody"></tbody>
+    </table>
+  </div>
+</section>
+
+<section id="sec-panel-rationnaires" class="sec-panel sec-card sec-card--flush hidden">
+  <div class="sec-panel-header">
+    <div>
+      <h2 class="sec-panel-title">Prévision des effectifs rationnaires — Semaine S+1</h2>
+      <p class="sec-panel-desc">Calculé automatiquement d'après les positions administratives et les déclarations « non mangeant ».</p>
+    </div>
+    <div class="sec-export-group">
+      <button type="button" data-export-tab="rationnaires" data-export-fmt="csv" class="pg-btn pg-btn--secondary">Export CSV</button>
+      <button type="button" data-export-tab="rationnaires" data-export-fmt="xlsx" class="pg-btn pg-btn--primary">Export XLSX</button>
+    </div>
+  </div>
+  <div class="sec-table-wrap">
+    <table class="sec-table">
+      <thead>
+        <tr><th>Jour</th><th>Effectif total</th><th>Rationnaires prévus</th><th>Non mangeants</th><th>Absents / Missions</th></tr>
+      </thead>
+      <tbody id="sec-rationnaires-tbody"></tbody>
+    </table>
+  </div>
+</section>
+
+<section id="sec-panel-anomalies" class="sec-panel sec-card sec-card--flush hidden">
+  <div class="sec-panel-header">
+    <div><h2 class="sec-panel-title">Anomalies détectées</h2></div>
+    <div class="sec-export-group">
+      <button type="button" data-export-tab="anomalies" data-export-fmt="csv" class="pg-btn pg-btn--secondary">Export CSV</button>
+      <button type="button" data-export-tab="anomalies" data-export-fmt="xlsx" class="pg-btn pg-btn--primary">Export XLSX</button>
+    </div>
+  </div>
+  <div id="sec-anomalies-list" class="sec-anomalies-list"></div>
+</section>

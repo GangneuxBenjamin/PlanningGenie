@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panneau d'Administration et de Paramétrage — Gestion des Positions Administratives</title>
+  <link rel="stylesheet" href="/html/assets/css/planninggenie.css" />
+  <link rel="stylesheet" href="/html/assets/css/pg-shell.css?v=1" />
+</head>
+<body class="pg-body antialiased" data-pg-page="admin">
+  <div id="pg-header-slot"></div>
+  <script src="/html/assets/js/pg-shell.js?v=1"></script>
+
+  <!-- Corps principal : onglets à gauche, contenu à droite -->
+  <div class="pg-layout">
+    <aside class="pg-sidebar" aria-label="Onglets Espace Administration">
+      <p class="pg-nav-title">Navigation</p>
+      <nav id="admin-nav" class="pg-nav">
+        <button type="button" data-target="sec-overview" class="nav-btn pg-nav-btn is-active">Vue d'ensemble Admin</button>
+        <button type="button" data-target="sec-users" class="nav-btn pg-nav-btn">Utilisateurs &amp; Rôles</button>
+        <button type="button" data-target="sec-org" class="nav-btn pg-nav-btn">Organigramme &amp; Workflows</button>
+        <button type="button" data-target="sec-positions" class="nav-btn pg-nav-btn">Positions &amp; Contraintes</button>
+        <button type="button" data-target="sec-audit" class="nav-btn pg-nav-btn">Historique &amp; Logs</button>
+        <button type="button" data-target="sec-mail" class="nav-btn pg-nav-btn">Gestion e-mail</button>
+        <button type="button" data-target="sec-settings" class="nav-btn pg-nav-btn">Paramètres d'affichage</button>
+      </nav>
+    </aside>
+
+    <main class="pg-content space-y-5">
+      <div id="admin-kpis-slot"></div>
+      <div id="admin-modules-slot"></div>
+      <div id="admin-settings-slot"></div>
+    </main>
+  </div>
+
+  <div id="admin-modals-slot"></div>
+
+  <script type="module">
+    const slots = [
+      ["#admin-kpis-slot", "/html/admin/partials/kpis.html"],
+      ["#admin-modules-slot", "/html/admin/partials/modules.html"],
+      ["#admin-settings-slot", "/html/admin/partials/settings.html"],
+      ["#admin-modals-slot", "/html/admin/partials/modals.html"],
+    ];
+    await Promise.all(
+      slots.map(async ([selector, url]) => {
+        const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) throw new Error(`Chargement impossible : ${url} (${res.status})`);
+        document.querySelector(selector).innerHTML = await res.text();
+      })
+    );
+    await import("/html/admin/js/admin-app.js?v=7");
+  </script>
+</body>
+</html>
