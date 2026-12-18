@@ -75,6 +75,7 @@ def _validate_two_weeks(week_starts: list[date], today: date | None = None) -> l
         )
     return unique
 
+
 def _validate_csv_weeks(week_starts: list[date], today: date | None = None) -> list[date]:
     unique = sorted(set(week_starts))
     expected_start = _next_week_monday(today or date.today())
@@ -103,7 +104,7 @@ def _parse_value(value, row_number: int, header: str) -> int | None:
 
 def _meal_values(row: dict, row_number: int) -> dict[str, int | None]:
     result = {}
-    for index, key in enumerate(MEAL_HEADERS):
+    for key in MEAL_HEADERS:
         result[key] = _parse_value(row.get(key), row_number, key)
     for day_index, day_name in enumerate(DAY_NAMES):
         lunch = result[MEAL_HEADERS[day_index * 2]]
@@ -111,10 +112,6 @@ def _meal_values(row: dict, row_number: int) -> dict[str, int | None]:
         if (lunch is None) != (dinner is None):
             raise ValueError(
                 f"Ligne {row_number} : Midi et Soir doivent être renseignés ensemble pour {day_name}."
-            )
-        if lunch is not None and lunch != dinner:
-            raise ValueError(
-                f"Ligne {row_number} : Midi et Soir sont contradictoires pour {day_name}."
             )
     return result
 
@@ -333,7 +330,6 @@ def stage_rationnaire_import(conn: sqlite3.Connection, rows: list[dict]) -> list
         daily = {}
         for day_index in range(7):
             lunch = row["meals"][MEAL_HEADERS[day_index * 2]]
-            dinner = row["meals"][MEAL_HEADERS[day_index * 2 + 1]]
             if lunch is not None:
                 day = row["week_start"] + timedelta(days=day_index)
                 daily[day.isoformat()] = lunch
@@ -405,17 +401,22 @@ def _scope_label(conn: sqlite3.Connection, agent_ids: list[int]) -> str:
             ORDER BY label""",
         agent_ids,
     ).fetchall()
-    labels = [str(row[0]).strip() for row in rows]
+    labels = [str(row[0]).strip() for row in rows if str(row[0]).strip()]
     if not labels:
         return "SANS-SECTION"
-    return labels[0] if len(labels) == 1 else "MULTI"
+    return "-".join(labels)
+
+
+def _one_week_period(today: date | None = None) -> tuple[date, date]:
+    start = _next_week_monday(today or date.today())
+    return start, start + timedelta(days=6)
 
 
 def _agent_meal_data(conn: sqlite3.Connection, agent_ids: list[int], today: date) -> tuple[list[dict], list[date], dict, set]:
     conn.row_factory = sqlite3.Row
     agents = _load_agents(conn, agent_ids)
-    start, _ = _two_week_period(today)
-    days = [start + timedelta(days=offset) for offset in range(14)]
+    start, _ = _one_week_period(today)
+    days = [start + timedelta(days=offset) for offset in range(7)]
     eligible = _rationnaire_agents_by_day(conn, [int(agent["id_agent"]) for agent in agents], days[0], days[-1])
     excluded = set()
     if agents:
@@ -470,8 +471,9 @@ def export_rationnaire_csv(conn: sqlite3.Connection, agent_ids: list[int], today
         values = []
         for offset in range(7):
             day = (week_start + timedelta(days=offset)).isoformat()
-            eats = int(agent_id in eligible.get(day, set()) and (agent_id, day) not in excluded)
-            values.extend((eats, eats))
+            lunch = int(agent_id in eligible.get(day, set()) and (agent_id, day) not in excluded)
+            dinner = 0
+            values.extend((lunch, dinner))
         writer.writerow([agent.get("code_grade") or "", agent["nom"], _iso_week_label(week_start), *values])
     return ("\ufeff" + stream.getvalue()).encode("utf-8")
 
@@ -488,7 +490,7 @@ def export_rationnaire_xlsx(conn: sqlite3.Connection, agent_ids: list[int], scop
     worksheet = workbook.worksheets[0]
     week_start = days[0]
     worksheet.title = f"S{week_start.isocalendar().week:02d}"
-    worksheet["H1"] = "DGF-CDT G7"
+    worksheet["H1"] = scope
     worksheet["C2"] = reference
     worksheet["C2"].number_format = "dd/mm/yyyy"
     worksheet["B3"] = _sheet_week_title(week_start)
@@ -505,10 +507,11 @@ def export_rationnaire_xlsx(conn: sqlite3.Connection, agent_ids: list[int], scop
         agent_id = int(agent["id_agent"])
         for day_offset in range(7):
             day = (week_start + timedelta(days=day_offset)).isoformat()
-            value = int(agent_id in eligible.get(day, set()) and (agent_id, day) not in excluded)
+            lunch = int(agent_id in eligible.get(day, set()) and (agent_id, day) not in excluded)
+            dinner = 0
             column = 4 + day_offset * 2
-            worksheet.cell(row_number, column, value)
-            worksheet.cell(row_number, column + 1, value)
+            worksheet.cell(row_number, column, lunch)
+            worksheet.cell(row_number, column + 1, dinner)
     worksheet.sheet_view.showGridLines = False
     workbook.calculation.fullCalcOnLoad = True
     workbook.calculation.forceFullCalc = True

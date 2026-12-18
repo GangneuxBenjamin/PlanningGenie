@@ -9,7 +9,7 @@ from routers.secretariat_db import build_secretariat_db_router
 
 
 def _default_require_secretariat(conn: sqlite3.Connection, agent: dict) -> dict:
-    """Verify that the current agent has SECRETARIAT or ADMIN privileges."""
+    """Verify that the current agent has SECRETARIAT, ADMIN, or vue_globale privileges."""
     row_factory_prev = conn.row_factory
     conn.row_factory = sqlite3.Row
     try:
@@ -46,7 +46,11 @@ def _default_require_secretariat(conn: sqlite3.Connection, agent: dict) -> dict:
             raise HTTPException(status_code=401, detail="Session agent introuvable.")
 
         code_role = str(row["code_role"] or "").upper()
-        if code_role not in {"SECRETARIAT", "ADMIN"} and not row["acces_admin"]:
+        if (
+            code_role not in {"SECRETARIAT", "ADMIN"}
+            and not bool(row["acces_admin"])
+            and not bool(row["vue_globale"])
+        ):
             raise HTTPException(status_code=403, detail="Accès réservé au secrétariat.")
 
         return dict(row)

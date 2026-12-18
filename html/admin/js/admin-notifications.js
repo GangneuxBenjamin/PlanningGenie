@@ -46,6 +46,12 @@ export function setupAdminNotifications({ adminApiUrl, adminFetch, escapeHtml })
     if (enabled) enabled.checked = item.enabled !== false;
     if (time) time.value = `${hour}:${minute}`;
     if (day) day.value = String(item.day_of_week ?? 2);
+    if (kind === "spa") {
+      const selectedDays = new Set((item.days_of_week || [0, 1, 2, 3, 4, 5, 6]).map(Number));
+      document.querySelectorAll("input[data-spa-day]").forEach((box) => {
+        box.checked = selectedDays.has(Number(box.dataset.spaDay));
+      });
+    }
     const lastRun = document.getElementById(`notification-${kind}-last-run`);
     if (lastRun) {
       const status = item.last_attempt_status;
@@ -62,6 +68,29 @@ export function setupAdminNotifications({ adminApiUrl, adminFetch, escapeHtml })
     if (!response.ok) throw new Error(result.detail || "Impossible de charger les notifications.");
     config = result.config || {};
     agents = result.agents || [];
+    const mail = result.mail_config || {};
+    const fields = {
+      "mail-smtp-host": mail.smtp_host || "",
+      "mail-smtp-port": mail.smtp_port || 25,
+      "mail-smtp-security": mail.smtp_security || "none",
+      "mail-sender-address": mail.sender_address || "",
+      "mail-auth-enabled": Boolean(mail.auth_enabled),
+      "mail-smtp-username": mail.smtp_username || "",
+    };
+    for (const [id, value] of Object.entries(fields)) {
+      const element = document.getElementById(id);
+      if (element) {
+        if (element.type === "checkbox") element.checked = value;
+        else element.value = value;
+      }
+    }
+    const password = document.getElementById("mail-smtp-password");
+    if (password) {
+      password.value = "";
+      password.placeholder = mail.password_configured
+        ? "Mot de passe enregistré — laisser vide pour le conserver"
+        : "Mot de passe SMTP (si authentification activée)";
+    }
     for (const kind of kinds) displaySchedule(kind);
     const smtpStatus = document.getElementById("admin-notifications-smtp-status");
     if (smtpStatus) {
@@ -85,6 +114,9 @@ export function setupAdminNotifications({ adminApiUrl, adminFetch, escapeHtml })
     };
     if (kind === "rationnaire") {
       schedule.day_of_week = Number(document.getElementById("notification-rationnaire-day")?.value ?? 2);
+    } else {
+      schedule.days_of_week = Array.from(document.querySelectorAll("input[data-spa-day]:checked"))
+        .map((box) => Number(box.dataset.spaDay));
     }
     return schedule;
   }
@@ -134,8 +166,76 @@ export function setupAdminNotifications({ adminApiUrl, adminFetch, escapeHtml })
     }
   }
 
+
+  function mailFeedback(id, message, error = false) {
+    const element = document.getElementById(id);
+    if (!element) return;
+    element.textContent = message || "";
+    element.className = `text-xs ${error ? "text-rose-700" : "text-emerald-700"}`;
+  }
+
+  async function saveMailConfig() {
+    const button = document.getElementById("btn-save-mail-config");
+    if (button) button.disabled = true;
+    mailFeedback("mail-config-feedback", "Enregistrement…");
+    const payload = {
+      smtp_host: document.getElementById("mail-smtp-host")?.value?.trim() || "",
+      smtp_port: Number(document.getElementById("mail-smtp-port")?.value || 25),
+      smtp_security: document.getElementById("mail-smtp-security")?.value || "none",
+      sender_address: document.getElementById("mail-sender-address")?.value?.trim() || "",
+      auth_enabled: Boolean(document.getElementById("mail-auth-enabled")?.checked),
+      smtp_username: document.getElementById("mail-smtp-username")?.value?.trim() || "",
+      smtp_password: document.getElementById("mail-smtp-password")?.value || null,
+    };
+    try {
+      const response = await adminFetch(adminApiUrl("/api/admin/notifications/mail-config"), {
+        method: "PUT", body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.detail || "Échec de l’enregistrement.");
+      const password = document.getElementById("mail-smtp-password");
+      if (password) {
+        password.value = "";
+        password.placeholder = result.mail_config?.password_configured
+          ? "Mot de passe enregistré — laisser vide pour le conserver"
+          : "Mot de passe SMTP (si authentification activée)";
+      }
+      mailFeedback("mail-config-feedback", "Configuration Exchange enregistrée.");
+      await load();
+    } catch (error) {
+      mailFeedback("mail-config-feedback", error.message, true);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function testMailConfig() {
+    const address = document.getElementById("mail-config-test-email")?.value?.trim();
+    if (!address) {
+      mailFeedback("mail-config-test-feedback", "Saisissez une adresse de réception.", true);
+      return;
+    }
+    const button = document.getElementById("btn-test-mail-config");
+    if (button) button.disabled = true;
+    mailFeedback("mail-config-test-feedback", "Envoi du test…");
+    try {
+      const response = await adminFetch(adminApiUrl("/api/admin/notifications/mail-config/test"), {
+        method: "POST", body: JSON.stringify({ email: address }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.detail || "Échec du test Exchange.");
+      mailFeedback("mail-config-test-feedback", result.message || "E-mail de test envoyé.");
+    } catch (error) {
+      mailFeedback("mail-config-test-feedback", error.message, true);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   function bind() {
     document.getElementById("btn-save-notification-config")?.addEventListener("click", save);
+    document.getElementById("btn-save-mail-config")?.addEventListener("click", saveMailConfig);
+    document.getElementById("btn-test-mail-config")?.addEventListener("click", testMailConfig);
     for (const kind of kinds) {
       document.getElementById(`btn-test-notification-${kind}`)?.addEventListener("click", () => sendTest(kind));
     }

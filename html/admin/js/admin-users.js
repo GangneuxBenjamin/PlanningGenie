@@ -173,6 +173,18 @@ export function setupAdminUsers({
     }
   }
 
+  function resetAgentDeleteZone(show) {
+    const zone = document.getElementById("admin-agent-delete-zone");
+    const motifInput = document.getElementById("admin-agent-delete-motif");
+    const feedbackEl = document.getElementById("admin-agent-delete-feedback");
+    const deleteBtn = document.getElementById("btn-delete-agent");
+
+    if (zone) zone.classList.toggle("hidden", !show);
+    if (motifInput) motifInput.value = "";
+    if (feedbackEl) feedbackEl.textContent = "";
+    if (deleteBtn) deleteBtn.disabled = false;
+  }
+
   function openEditAgentModal(target) {
     adminState.selectedAgentId = Number(target.id_agent);
     const modal = document.getElementById("admin-agent-modal");
@@ -184,6 +196,7 @@ export function setupAdminUsers({
       nameEl.textContent = `${target.nom || ""} ${target.prenom || ""} (${target.login_windows || ""})`.trim();
     }
     populateAgentModalSelects(target);
+    resetAgentDeleteZone(Boolean(target.id_agent));
 
     if (modal) {
       modal.classList.remove("hidden");
@@ -251,7 +264,7 @@ export function setupAdminUsers({
               <button
                 type="button"
                 data-edit-agent-id="${a.id_agent}"
-                class="btn-edit-agent text-marianne-blue hover:underline font-semibold cursor-pointer"
+                class="pg-btn pg-btn--link btn-edit-agent"
               >
                 Modifier
               </button>
@@ -295,12 +308,85 @@ export function setupAdminUsers({
     });
   }
 
+  function bindAgentDeleteInModal(closeFn) {
+    const deleteBtn = document.getElementById("btn-delete-agent");
+    const motifInput = document.getElementById("admin-agent-delete-motif");
+    const feedbackEl = document.getElementById("admin-agent-delete-feedback");
+    if (!deleteBtn || !motifInput) return;
+
+    const setDeleteFeedback = (msg, isError = true) => {
+      if (!feedbackEl) return;
+      feedbackEl.textContent = msg || "";
+      feedbackEl.className = `text-[11px] font-medium ${isError ? "text-rose-700" : "text-emerald-700"}`;
+    };
+
+    let isDeleting = false;
+
+    deleteBtn.addEventListener("click", async () => {
+      if (isDeleting) return;
+      const agentId = adminState.selectedAgentId;
+      if (!agentId) {
+        setDeleteFeedback("Aucun agent sélectionné.", true);
+        return;
+      }
+
+      const motif = (motifInput.value || "").trim();
+      if (motif.length < 3) {
+        setDeleteFeedback("Renseignez un motif explicite (3 caractères minimum).", true);
+        motifInput.focus();
+        return;
+      }
+
+      const target = (adminState.agents || []).find((x) => Number(x.id_agent) === Number(agentId));
+      const label = target
+        ? `${target.nom || ""} ${target.prenom || ""}`.trim() || target.login_windows || `#${agentId}`
+        : `#${agentId}`;
+
+      const confirmed = window.confirm(
+        `Confirmer la suppression de l'agent ${label} ?\nMotif : ${motif}`
+      );
+      if (!confirmed) return;
+
+      isDeleting = true;
+      deleteBtn.disabled = true;
+      setDeleteFeedback("Suppression en cours...", false);
+
+      try {
+        const resp = await adminFetch(adminApiUrl(`/api/admin/agents/${agentId}`), {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ motif }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          setDeleteFeedback(
+            typeof data.detail === "string"
+              ? data.detail
+              : `Erreur (${resp.status}) lors de la suppression.`,
+            true
+          );
+          return;
+        }
+
+        closeFn();
+        await loadAdminData();
+        document.getElementById("sec-audit")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } catch (err) {
+        setDeleteFeedback(`Erreur réseau : ${err.message}`, true);
+      } finally {
+        isDeleting = false;
+        deleteBtn.disabled = false;
+      }
+    });
+  }
+
   function bindAgentModal() {
     const modal = document.getElementById("admin-agent-modal");
     const fb = document.getElementById("admin-agent-modal-feedback");
 
     const closeFn = () => {
       if (fb) fb.textContent = "";
+      resetAgentDeleteZone(false);
       modal?.classList.add("hidden");
       modal?.classList.remove("flex");
       adminState.selectedAgentId = null;
@@ -308,6 +394,8 @@ export function setupAdminUsers({
 
     document.getElementById("admin-agent-close")?.addEventListener("click", closeFn);
     document.getElementById("admin-agent-cancel")?.addEventListener("click", closeFn);
+
+    bindAgentDeleteInModal(closeFn);
 
     document.getElementById("admin-agent-save")?.addEventListener("click", async () => {
       if (!adminState.selectedAgentId) return;

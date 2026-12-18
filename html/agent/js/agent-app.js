@@ -1,9 +1,9 @@
 import { AgentApiClient } from "./agent-api.js?v=11";
-import { MonthCalendarView } from "./agent-calendar.js?v=11";
+import { MonthCalendarView } from "./agent-calendar.js?v=12";
 import { PositionFormController } from "./agent-form.js?v=8";
 import { PositionsTableView } from "./agent-positions-table.js?v=7";
-import { TabNavigator } from "./agent-tabs.js?v=6";
-import { TileManager } from "./agent-tiles.js?v=6";
+import { TabNavigator } from "./agent-tabs.js?v=7";
+import { TileManager } from "./agent-tiles.js?v=7";
 
 const PARTIALS = [
   "/html/agent/partials/tab-tableau-de-bord.html",
@@ -245,8 +245,10 @@ function updateSecretariatSwitchButton(user) {
     Boolean(user?.vue_globale) ||
     Boolean(user?.role?.vue_globale);
 
-  button.classList.toggle("hidden", !canAccessSecretariat);
-  button.classList.toggle("inline-flex", canAccessSecretariat);
+  if (!canAccessSecretariat) {
+    button.classList.add("hidden");
+    button.classList.remove("inline-flex");
+  }
 }
 
 function bindColorSettings(data) {
@@ -343,7 +345,6 @@ async function loadDashboard() {
   await updateManagerSwitchButton(u);
   updateSecretariatSwitchButton(u);
 
-  // Tile Affectation & Identité
   setText("tile-nom-complet", fullName);
   setText("tile-service", serviceName);
   setText("tile-role", roleLabel);
@@ -352,7 +353,6 @@ async function loadDashboard() {
   setText("tile-login", u.login_windows || "—");
   setText("tile-email", u.email || "—");
 
-  // Onglet Informations personnelles
   setText("info-nom", u.nom || "—");
   setText("info-prenom", u.prenom || "—");
   setText("info-matricule", u.matricule || "—");

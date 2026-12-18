@@ -137,8 +137,8 @@ export class TileManager {
             <option value="main" ${itemCfg.zone === "main" ? "selected" : ""}>Zone principale</option>
             <option value="aside" ${itemCfg.zone === "aside" ? "selected" : ""}>Colonne latérale</option>
           </select>
-          <button type="button" data-move="-1" class="tile-move-btn px-2 py-1 border border-marianne-border rounded hover:bg-slate-100" title="Monter">↑</button>
-          <button type="button" data-move="1" class="tile-move-btn px-2 py-1 border border-marianne-border rounded hover:bg-slate-100" title="Descendre">↓</button>
+          <button type="button" data-move="-1" class="pg-btn pg-btn--secondary pg-btn--icon tile-move-btn" title="Monter">↑</button>
+          <button type="button" data-move="1" class="pg-btn pg-btn--secondary pg-btn--icon tile-move-btn" title="Descendre">↓</button>
         </div>
       `;
 

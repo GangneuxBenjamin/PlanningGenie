@@ -1,7 +1,7 @@
 """Admin and Manager endpoints for the SPA exchange files."""
 
 import sqlite3
-from typing import Callable
+from typing import Callable, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
@@ -11,6 +11,7 @@ from db.connection import DatabaseConnectionManager
 from routers.admin_common import _require_admin
 from services.manager_access import (
     ManagerAccessError,
+    get_manager_scope_agent_ids,
     require_manager_permission,
     resolve_manager_access,
 )
@@ -24,6 +25,12 @@ from services.spa_exchange import (
 )
 
 _MAX_SPA_UPLOAD_BYTES = 10 * 1024 * 1024
+_SQLITE_CHUNK_SIZE = 500
+
+
+def _iter_chunks(items: list[int], chunk_size: int = _SQLITE_CHUNK_SIZE):
+    for idx in range(0, len(items), chunk_size):
+        yield items[idx : idx + chunk_size]
 
 
 class SpaGradeMapUpdate(BaseModel):
@@ -33,20 +40,24 @@ class SpaGradeMapUpdate(BaseModel):
 def _scope_label(conn: sqlite3.Connection, ids: list[int]) -> str:
     if not ids:
         return "SANS-AGENT"
-    marks = ",".join("?" for _ in ids)
-    codes = [
-        str(row[0]).strip()
-        for row in conn.execute(
+    codes: list[str] = []
+    for chunk in _iter_chunks(ids):
+        marks = ",".join("?" for _ in chunk)
+        rows = conn.execute(
             f"""SELECT DISTINCT s.code_section FROM agents a
                 LEFT JOIN services s ON s.id_service=a.id_service
                 WHERE a.id_agent IN ({marks}) AND COALESCE(a.actif,1)=1
                   AND COALESCE(s.code_section,'')<>'' ORDER BY s.code_section""",
-            ids,
+            chunk,
         ).fetchall()
-    ]
+        for row in rows:
+            code = str(row[0]).strip()
+            if code and code not in codes:
+                codes.append(code)
+    codes.sort()
     if not codes:
         return "SANS-SECTION"
-    return codes[0] if len(codes) == 1 else "MULTI"
+    return "-".join(codes)
 
 
 def _export_response(conn: sqlite3.Connection, ids: list[int], export_format: str) -> Response:
@@ -155,11 +166,20 @@ def build_manager_spa_router(*, get_db_manager: Callable, get_current_agent: Cal
     @router.get("/api/manager/spa/export")
     def export_manager_spa(
         export_format: str = Query(default="xlsx", alias="format"),
+        service_id: Optional[str] = Query(default=None),
         agent: dict = Depends(get_current_agent),
         db: DatabaseConnectionManager = Depends(get_db_manager),
     ):
         if export_format not in {"xlsx", "csv"}:
             raise HTTPException(status_code=400, detail="Format accepté : xlsx ou csv.")
+
+        selected_service_id: Optional[int] = None
+        if service_id is not None and str(service_id).strip() != "":
+            try:
+                selected_service_id = int(str(service_id).strip())
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Paramètre service_id invalide.") from exc
+
         with db.connect() as conn:
             conn.row_factory = sqlite3.Row
             try:
@@ -167,13 +187,32 @@ def build_manager_spa_router(*, get_db_manager: Callable, get_current_agent: Cal
                 require_manager_permission(access, "can_edit_planning")
             except ManagerAccessError as exc:
                 raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-            ids = [
-                int(row[0])
-                for row in conn.execute(
-                    "SELECT id_agent FROM agents WHERE id_responsable_n1=? AND COALESCE(actif,1)=1 ORDER BY id_agent",
-                    (access["id_titulaire"],),
-                ).fetchall()
-            ]
+
+            scoped_ids = sorted(
+                get_manager_scope_agent_ids(conn, int(access["id_titulaire"]), include_self=False)
+            )
+            ids: list[int] = []
+            for chunk in _iter_chunks(scoped_ids):
+                marks = ",".join("?" for _ in chunk)
+                if selected_service_id is not None:
+                    rows = conn.execute(
+                        f"""SELECT id_agent FROM agents
+                            WHERE COALESCE(actif,1)=1
+                              AND id_agent IN ({marks})
+                              AND id_service = ?
+                            ORDER BY id_agent""",
+                        (*chunk, selected_service_id),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        f"""SELECT id_agent FROM agents
+                            WHERE COALESCE(actif,1)=1
+                              AND id_agent IN ({marks})
+                            ORDER BY id_agent""",
+                        chunk,
+                    ).fetchall()
+                ids.extend(int(row[0]) for row in rows)
+
             return _export_response(conn, ids, export_format)
 
     return router

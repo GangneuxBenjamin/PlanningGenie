@@ -1,0 +1,432 @@
+<!-- Grille principale (Vue d'ensemble affiche tout ce qui est coché ; un clic sur un onglet n'affiche que la section choisie) -->
+      <div id="admin-grid" class="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <!-- 1. Utilisateurs, Rôles & Flux CSV -->
+        <section id="sec-users" class="admin-module bg-white rounded-lg border border-marianne-border shadow-xs p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200">
+            <h3 class="text-sm font-bold text-marianne-blue">
+1. Utilisateurs, Rôles &amp; Flux CSV
+            </h3>
+            <div class="flex flex-wrap items-center gap-2">
+              <select
+                id="admin-user-section-filter"
+                aria-label="Filtrer par code section"
+                class="rounded border border-marianne-border bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 cursor-pointer"
+              >
+                <option value="">Toutes les sections</option>
+              </select>
+              <button
+                type="button"
+                id="btn-import-csv"
+                class="pg-btn pg-btn--success pg-btn--sm"
+              >
+                Importer Agents (CSV, multi-fichiers)
+              </button>
+              <button
+                type="button"
+                id="btn-export-csv"
+                class="pg-btn pg-btn--secondary pg-btn--sm"
+              >
+                Exporter Agents (CSV)
+              </button>
+              <!-- Boutons d'export SPA et Rationnaires désactivés temporairement
+              <button type="button" id="btn-export-spa-csv" class="pg-btn pg-btn--secondary pg-btn--sm">SPA CSV</button>
+              <button type="button" id="btn-export-spa-xlsx" class="pg-btn pg-btn--secondary pg-btn--sm">SPA XLSX</button>
+              <button type="button" id="btn-export-rationnaire-csv" class="pg-btn pg-btn--secondary pg-btn--sm">Rationnaires CSV</button>
+              <button type="button" id="btn-export-rationnaire-xlsx" class="pg-btn pg-btn--secondary pg-btn--sm">Rationnaires XLSX</button>
+              -->
+            </div>
+            <p id="rationnaire-exchange-feedback" role="status" class="w-full min-h-[1rem] text-[11px] text-slate-600"></p>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-slate-200 text-slate-500">
+                  <th class="py-2 pr-3 font-semibold">Session Windows</th>
+                  <th class="py-2 pr-3 font-semibold">Grade</th>
+                  <th class="py-2 pr-3 font-semibold">Nom / Prénom</th>
+                  <th class="py-2 pr-3 font-semibold">Section</th>
+                  <th class="py-2 pr-3 font-semibold">Rôle Applicatif</th>
+                  <th class="py-2 pr-3 font-semibold">Supérieur N+1</th>
+                  <th class="py-2 font-semibold text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="admin-users-tbody" class="divide-y divide-slate-100">
+                <tr>
+                  <td colspan="7" class="py-4 text-center text-slate-400">Chargement...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Pagination (10 utilisateurs par page) -->
+          <div id="admin-users-pagination" class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <span id="admin-users-total-info" class="text-[11px] text-slate-500">0 agent(s)</span>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                id="admin-users-prev-page"
+                title="Page précédente"
+                class="pg-btn pg-btn--secondary pg-btn--icon"
+              >
+                &larr;
+              </button>
+              <span id="admin-users-page-indicator" class="font-mono font-semibold text-slate-800 min-w-[3.5rem] text-center">
+                1/1
+              </span>
+              <button
+                type="button"
+                id="admin-users-next-page"
+                title="Page suivante"
+                class="pg-btn pg-btn--secondary pg-btn--icon"
+              >
+                &rarr;
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Organisation Hiérarchique & Workflow (N+1 -> N+2) -->
+        <section id="sec-org" class="admin-module bg-white rounded-lg border border-marianne-border shadow-xs p-4 flex flex-col justify-between">
+          <div>
+            <div class="pb-3 mb-3 border-b border-slate-200">
+              <h3 class="text-sm font-bold text-marianne-blue">
+2. Organisation Hiérarchique &amp; Workflow (N+1 &rarr; N+2)
+              </h3>
+            </div>
+
+            <p class="text-[11px] text-slate-500 mb-2">
+              Circuit de validation actif (Absences Exceptionnelles) :
+            </p>
+
+            <div class="flex flex-wrap items-center gap-2 text-xs font-semibold mb-4">
+              <span class="px-2.5 py-1.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
+                Agent
+              </span>
+              <span class="text-slate-400">&rarr;</span>
+              <span class="px-2.5 py-1.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                Responsable N+1
+              </span>
+              <span class="text-slate-400">&rarr;</span>
+              <span class="px-2.5 py-1.5 rounded bg-violet-50 text-violet-800 border border-violet-200">
+                Autorité N+2
+              </span>
+              <span class="text-slate-400">&rarr;</span>
+              <span class="px-2.5 py-1.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                Notification Outlook
+              </span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end pt-2">
+            <div>
+              <label for="admin-workflow-levels" class="block text-[11px] font-semibold text-slate-600 mb-1">
+                Niveaux de validation requis :
+              </label>
+              <select
+                id="admin-workflow-levels"
+                class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5 text-xs text-slate-800"
+              >
+                <option value="2" selected>2 Niveaux (Agent &rarr; N+1 &rarr; N+2)</option>
+                <option value="1">1 Niveau (Agent &rarr; N+1)</option>
+                <option value="3">3 Niveaux (Agent &rarr; N+1 &rarr; N+2 &rarr; Direction)</option>
+              </select>
+            </div>
+
+            <div>
+              <span class="block text-[11px] font-semibold text-slate-600 mb-1">
+                Rattachement Hiérarchique :
+              </span>
+              <button
+                type="button"
+                id="btn-manage-services"
+                class="pg-btn pg-btn--primary pg-btn--block"
+              >
+                Gérer l'arborescence des services
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Saisie/Consultation des Positions & Contraintes Métier -->
+        <section id="sec-positions" class="admin-module bg-white rounded-lg border border-marianne-border shadow-xs p-4">
+          <div class="pb-3 mb-3 border-b border-slate-200">
+            <h3 class="text-sm font-bold text-marianne-blue">
+3. Saisie/Consultation des Positions &amp; Contraintes Métier
+            </h3>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <form id="admin-force-position-form" class="space-y-2.5">
+              <p class="font-semibold text-slate-700">Forcer / Saisir une position :</p>
+
+              <select
+                id="admin-pos-agent"
+                class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5 text-xs text-slate-800"
+              >
+                <option value="">Sélectionner un agent...</option>
+              </select>
+
+              <select
+                id="admin-pos-type"
+                class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5 text-xs text-slate-800"
+              >
+                <option value="">Permission (Congé)</option>
+              </select>
+
+              <div class="grid grid-cols-2 gap-2">
+                <input
+                  id="admin-pos-start"
+                  type="date"
+                  class="rounded border border-marianne-border bg-white px-2 py-1.5 text-xs text-slate-800"
+                />
+                <input
+                  id="admin-pos-end"
+                  type="date"
+                  class="rounded border border-marianne-border bg-white px-2 py-1.5 text-xs text-slate-800"
+                />
+              </div>
+
+              <button
+                type="submit"
+                class="pg-btn pg-btn--primary pg-btn--block"
+              >
+                Enregistrer la position
+              </button>
+              <p id="admin-pos-feedback" class="text-[11px] font-medium min-h-[1rem] text-emerald-700"></p>
+            </form>
+
+            <div class="space-y-2">
+              <p class="font-semibold text-slate-700">Contraintes Planning &amp; Restauration (S+1) :</p>
+
+              <label class="flex items-center gap-2 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  id="c-overlap"
+                  checked
+                  class="rounded border-slate-300 text-marianne-blue"
+                />
+                <span>Bloquer les chevauchements de positions</span>
+              </label>
+
+              <label class="flex items-center gap-2 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  id="c-stage"
+                  checked
+                  class="rounded border-slate-300 text-marianne-blue"
+                />
+                <span>Stage = Exclu des effectifs rationnaires (Repas)</span>
+              </label>
+
+              <label class="flex items-center gap-2 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  id="c-mission"
+                  checked
+                  class="rounded border-slate-300 text-marianne-blue"
+                />
+                <span>Mission = Exclu des effectifs rationnaires</span>
+              </label>
+
+              <label class="flex items-center gap-2 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  id="c-quota"
+                  class="rounded border-slate-300 text-marianne-blue"
+                />
+                <span>Alerte quota d'absence équipe &gt; 30%</span>
+              </label>
+
+              <div class="pt-2 border-t border-slate-100 space-y-1.5">
+                <label for="admin-max-abs-excep-heures" class="block font-semibold text-slate-700">
+                  Durée max / jour — Absence exceptionnelle (heures) :
+                </label>
+                <div class="flex items-center gap-2">
+                  <input
+                    id="admin-max-abs-excep-heures"
+                    type="number"
+                    min="0.5"
+                    max="24"
+                    step="0.5"
+                    value="8"
+                    class="w-24 rounded border border-marianne-border bg-white px-2 py-1 text-xs text-slate-800"
+                  />
+                  <button
+                    type="button"
+                    id="btn-save-abs-excep-hours"
+                    class="pg-btn pg-btn--primary pg-btn--sm"
+                  >
+                    Enregistrer
+                  </button>
+                </div>
+                <p id="admin-abs-excep-feedback" class="text-[11px] font-medium min-h-[1rem]"></p>
+              </div>
+
+              <div class="pt-1">
+                <button
+                  type="button"
+                  id="btn-add-pos-type"
+                  class="pg-btn pg-btn--secondary pg-btn--block"
+                >
+                  + Ajouter un type de position
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Historique Global & Journal d'Audit -->
+        <section id="sec-audit" class="admin-module bg-white rounded-lg border border-marianne-border shadow-xs p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200">
+            <h3 class="text-sm font-bold text-marianne-blue">
+4. Historique Global &amp; Journal d'Audit
+            </h3>
+            <input
+              id="admin-audit-filter"
+              type="text"
+              placeholder="Filtrer par agent, action..."
+              class="rounded border border-marianne-border bg-white px-2.5 py-1 text-xs text-slate-700 w-48"
+            />
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-slate-200 text-slate-500">
+                  <th class="py-2 pr-3 font-semibold">Horodatage</th>
+                  <th class="py-2 pr-3 font-semibold">Agent concerné</th>
+                  <th class="py-2 pr-3 font-semibold">Opération / Position</th>
+                  <th class="py-2 font-semibold">Décision &amp; Valideur</th>
+                </tr>
+              </thead>
+              <tbody id="admin-audit-tbody" class="divide-y divide-slate-100">
+                <tr>
+                  <td colspan="4" class="py-4 text-center text-slate-400">Chargement...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 5. Notifications e-mail planifiées & Relais Exchange -->
+        <section id="sec-mail" class="admin-module xl:col-span-2 bg-white rounded-lg border border-marianne-border shadow-xs p-4 space-y-4">
+          <div class="pb-3 border-b border-slate-200">
+            <h3 class="text-sm font-bold text-marianne-blue">
+5. Notifications e-mail planifiées
+            </h3>
+            <p class="text-xs text-slate-500 mt-1">Choisissez les agents destinataires et les heures d’envoi. Les horaires suivent l’heure locale du serveur (Europe/Paris).</p>
+            <p id="admin-notifications-smtp-status" role="status" class="mt-1 text-xs text-slate-600">Vérification de la configuration e-mail…</p>
+          </div>
+
+          <article class="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-3">
+            <div>
+              <h5 class="text-sm font-bold text-slate-800">Relais Exchange — configuration SMTP</h5>
+              <p class="text-xs text-slate-500 mt-1">Ces paramètres sont enregistrés dans la base. Le mot de passe, s’il est nécessaire, est chiffré par DPAPI sur le serveur et n’est jamais renvoyé au navigateur.</p>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
+              <label class="md:col-span-2">Serveur Exchange
+                <input id="mail-smtp-host" type="text" maxlength="253" autocomplete="off" placeholder="exchange.intranet.local" class="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-sm">
+              </label>
+              <label>Port SMTP
+                <input id="mail-smtp-port" type="number" min="1" max="65535" value="25" class="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-sm">
+              </label>
+              <label>Sécurité
+                <select id="mail-smtp-security" class="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-sm">
+                  <option value="none">Aucune (relais interne)</option>
+                  <option value="starttls">STARTTLS</option>
+                  <option value="ssl">SSL/TLS</option>
+                </select>
+              </label>
+              <label class="md:col-span-2">Adresse d’expédition
+                <input id="mail-sender-address" type="email" maxlength="254" autocomplete="off" placeholder="planninggenie@entreprise.fr" class="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-sm">
+              </label>
+              <label class="md:col-span-2 flex items-center gap-2 pt-5">
+                <input id="mail-auth-enabled" type="checkbox" class="h-4 w-4">
+                Authentification SMTP nécessaire
+              </label>
+              <label class="md:col-span-2">Identifiant SMTP
+                <input id="mail-smtp-username" type="text" maxlength="254" autocomplete="off" class="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-sm">
+              </label>
+              <label class="md:col-span-2">Mot de passe SMTP
+                <input id="mail-smtp-password" type="password" maxlength="4096" autocomplete="new-password" placeholder="Laisser vide pour conserver le mot de passe actuel" class="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-sm">
+              </label>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              <button type="button" id="btn-save-mail-config" class="pg-btn pg-btn--primary">Enregistrer la configuration Exchange</button>
+              <span id="mail-config-feedback" role="status" class="text-xs"></span>
+            </div>
+            <div class="border-t border-slate-200 pt-3 flex flex-wrap items-end gap-3">
+              <label class="text-xs font-medium text-slate-700">Adresse de réception du test
+                <input id="mail-config-test-email" type="email" maxlength="254" placeholder="votre.adresse@entreprise.fr" class="mt-1 w-full min-w-64 rounded border border-slate-300 bg-white p-2 text-sm">
+              </label>
+              <button type="button" id="btn-test-mail-config" class="pg-btn pg-btn--secondary">Tester le relais Exchange</button>
+              <span id="mail-config-test-feedback" role="status" class="text-xs"></span>
+            </div>
+          </article>
+
+          <label class="block max-w-sm text-xs font-medium text-slate-700">
+            Adresse pour les essais d’envoi
+            <input id="admin-notification-test-email" type="email" autocomplete="email" maxlength="254" placeholder="nom@exemple.fr" class="mt-1 w-full rounded border border-slate-300 p-2 text-sm">
+          </label>
+
+          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <article class="rounded-md border border-slate-200 p-3 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label class="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                  <input id="notification-rationnaire-enabled" type="checkbox" class="h-4 w-4">
+                  Envoie Effectif Rationnels
+                </label>
+                <div class="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                  <label>Chaque <select id="notification-rationnaire-day" class="ml-1 rounded border border-slate-300 p-1.5">
+                    <option value="0">lundi</option><option value="1">mardi</option><option value="2">mercredi</option><option value="3">jeudi</option><option value="4">vendredi</option><option value="5">samedi</option><option value="6">dimanche</option>
+                  </select></label>
+                  <label>à <input id="notification-rationnaire-time" type="time" class="ml-1 rounded border border-slate-300 p-1.5"></label>
+                </div>
+              </div>
+              <p id="notification-rationnaire-last-run" class="text-[11px] text-slate-500"></p>
+              <div id="notification-rationnaire-agents" class="max-h-56 overflow-y-auto rounded border border-slate-200 divide-y divide-slate-100"></div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" id="btn-test-notification-rationnaire" class="pg-btn pg-btn--secondary">Envoyer un test rationnaire</button>
+                <span id="notification-rationnaire-feedback" role="status" class="self-center text-xs"></span>
+              </div>
+            </article>
+
+            <article class="rounded-md border border-slate-200 p-3 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label class="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                  <input id="notification-spa-enabled" type="checkbox" class="h-4 w-4">
+                  Envoie SPA
+                </label>
+                <div class="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                  <div id="notification-spa-days" role="group" aria-label="Jours d'envoi du SPA" class="flex flex-wrap items-center gap-2">
+                    <span>Les :</span>
+                    <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" data-spa-day="0">Lun</label>
+                    <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" data-spa-day="1">Mar</label>
+                    <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" data-spa-day="2">Mer</label>
+                    <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" data-spa-day="3">Jeu</label>
+                    <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" data-spa-day="4">Ven</label>
+                    <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" data-spa-day="5">Sam</label>
+                    <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" data-spa-day="6">Dim</label>
+                  </div>
+                  <label>à <input id="notification-spa-time" type="time" class="ml-1 rounded border border-slate-300 p-1.5"></label>
+                </div>
+              </div>
+              <p id="notification-spa-last-run" class="text-[11px] text-slate-500"></p>
+              <div id="notification-spa-agents" class="max-h-56 overflow-y-auto rounded border border-slate-200 divide-y divide-slate-100"></div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" id="btn-test-notification-spa" class="pg-btn pg-btn--secondary">Envoyer un test SPA</button>
+                <span id="notification-spa-feedback" role="status" class="self-center text-xs"></span>
+              </div>
+            </article>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3">
+            <button type="button" id="btn-save-notification-config" class="pg-btn pg-btn--primary">Enregistrer les notifications</button>
+            <span id="admin-notification-config-feedback" role="status" class="text-xs"></span>
+          </div>
+        </section>
+      </div>
+
+      <!-- Zone basse pleine largeur -->
+      <div id="admin-bottom-slot" class="space-y-5"></div>

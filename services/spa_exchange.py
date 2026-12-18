@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import unicodedata
+from copy import copy
 from datetime import date, datetime
 from pathlib import Path
 
@@ -55,6 +56,19 @@ def _iso_day(value) -> str:
     if isinstance(value, date):
         return value.isoformat()
     return str(value or "").strip()[:10]
+
+
+def _copy_row_style(ws, src_row: int, dst_row: int, max_col: int = 26) -> None:
+    if ws.row_dimensions[src_row].height is not None:
+        ws.row_dimensions[dst_row].height = ws.row_dimensions[src_row].height
+    for col in range(1, max_col + 1):
+        src = ws.cell(src_row, col)
+        dst = ws.cell(dst_row, col)
+        if src.has_style:
+            dst.font = copy(src.font)
+            dst.border = copy(src.border)
+            dst.alignment = copy(src.alignment)
+            dst.number_format = src.number_format
 
 
 def get_grade_map(conn: sqlite3.Connection) -> dict:
@@ -117,10 +131,12 @@ def _periods_for_scope(conn: sqlite3.Connection, agent_ids: list[int]) -> dict:
                    p.demi_journee_debut,p.demi_journee_fin,p.motif,p.emplacement,p.statut_global
             FROM positions_administratives p
             JOIN types_positions t ON t.id_type_position=p.id_type_position
-            WHERE p.id_agent IN ({placeholders}) AND substr(p.date_fin, 1, 10)>=?
+            WHERE p.id_agent IN ({placeholders})
+              AND substr(p.date_debut, 1, 10)<=?
+              AND substr(p.date_fin, 1, 10)>=?
               AND UPPER(TRIM(COALESCE(p.statut_global,''))) IN ({','.join('?' for _ in EXPORTED_STATUSES)})
             ORDER BY p.date_debut,p.date_fin,p.id_position""",
-        (*agent_ids, today, *sorted(EXPORTED_STATUSES)),
+        (*agent_ids, today, today, *sorted(EXPORTED_STATUSES)),
     ).fetchall()
     result = {}
     for row in rows:
@@ -131,55 +147,67 @@ def _periods_for_scope(conn: sqlite3.Connection, agent_ids: list[int]) -> dict:
         result.setdefault(int(row["id_agent"]), {}).setdefault(mapped, []).append(dict(row))
     return result
 
-def _grades_category_column(conn: sqlite3.Connection) -> str | None:
-    cols = [str(row["name"]) for row in conn.execute("PRAGMA table_info(grades);").fetchall()]
-    normalized = {_norm(col): col for col in cols}
-    for candidate in ("categoriespa", "categorie"):
-        if candidate in normalized:
-            return normalized[candidate]
-    return None
+
+def _resolve_spa_category(raw_cat_spa: str, raw_cat_lib: str, code_grade: str, grade_map: dict) -> str:
+    allowed = {"OFF", "S/OFF", "EVAT", "CIVIL"}
+    for candidate in (raw_cat_spa, raw_cat_lib, code_grade):
+        text = str(candidate or "").strip()
+        if not text:
+            continue
+        upper = text.upper()
+        if upper in allowed:
+            return upper
+        mapped = grade_map.get(upper) or grade_map.get(text)
+        if mapped and str(mapped).upper() in allowed:
+            return str(mapped).upper()
+        normed = _norm(text)
+        if normed in {"off", "officier", "officiers"}:
+            return "OFF"
+        if normed in {"soff", "sousofficier", "sousofficiers"}:
+            return "S/OFF"
+        if normed in {"evat", "mdr", "militairedurang", "militairesdurang"}:
+            return "EVAT"
+        if normed in {"civil", "civils"}:
+            return "CIVIL"
+    return ""
 
 
 def _agent_rows(conn: sqlite3.Connection, agent_ids: list[int], grade_map: dict) -> list[dict]:
     if not agent_ids:
         return []
     placeholders = ",".join("?" for _ in agent_ids)
-    cat_col = _grades_category_column(conn)
-    if cat_col:
-        quoted_cat = f'g."{cat_col.replace(chr(34), chr(34) * 2)}"'
-        select_cat = f"{quoted_cat} AS raw_categorie"
-        order_expr = (
-            f"CASE UPPER(TRIM(COALESCE({quoted_cat},''))) "
-            "WHEN 'OFF' THEN 1 WHEN 'OFFICIER' THEN 1 "
-            "WHEN 'S/OFF' THEN 2 WHEN 'SOUS_OFFICIER' THEN 2 WHEN 'SOUS-OFFICIER' THEN 2 "
-            "WHEN 'EVAT' THEN 3 WHEN 'MDR' THEN 3 ELSE 4 END,"
-        )
-    else:
-        select_cat = "NULL AS raw_categorie"
-        order_expr = ""
-
     rows = conn.execute(
-        f"""SELECT a.id_agent,a.nom,a.prenom,g.code_grade,{select_cat}
-            FROM agents a LEFT JOIN grades g ON g.id_grade=a.id_grade
-            WHERE a.id_agent IN ({placeholders}) AND COALESCE(a.actif,1)=1
-            ORDER BY {order_expr}
-                     LOWER(a.nom),LOWER(a.prenom),a.id_agent""",
+        f"""SELECT a.id_agent,
+                   a.nom,
+                   a.prenom,
+                   g.code_grade,
+                   g.categorie_spa AS spa_cat,
+                   g.categorie_libelle AS cat_lib,
+                   g.ordre_hierarchique
+            FROM agents a
+            LEFT JOIN grades g ON g.id_grade = a.id_grade
+            WHERE a.id_agent IN ({placeholders}) AND COALESCE(a.actif, 1) = 1
+            ORDER BY COALESCE(g.ordre_hierarchique, 9999),
+                     LOWER(a.nom),
+                     LOWER(a.prenom),
+                     a.id_agent""",
         agent_ids,
     ).fetchall()
+
     positions = _periods_for_scope(conn, [int(row["id_agent"]) for row in rows])
-    allowed_spa = {"OFF", "S/OFF", "EVAT", "CIVIL"}
     output = []
     for row in rows:
         item = dict(row)
-        raw_val = str(row["raw_categorie"] or "").strip()
-        upper_val = raw_val.upper()
-        if upper_val in allowed_spa:
-            item["categorie_spa"] = upper_val
-        else:
-            item["categorie_spa"] = grade_map.get(upper_val, grade_map.get(raw_val, ""))
+        item["categorie_spa"] = _resolve_spa_category(
+            row["spa_cat"],
+            row["cat_lib"],
+            row["code_grade"],
+            grade_map,
+        )
         item["positions"] = positions.get(int(row["id_agent"]), {})
         output.append(item)
     return output
+
 
 def export_spa_csv(agents: list[dict], scope: str, grade_map: dict) -> str:
     stream = io.StringIO(newline="")
@@ -189,7 +217,7 @@ def export_spa_csv(agents: list[dict], scope: str, grade_map: dict) -> str:
         "conge_du_au", "stage_du_au", "mission_du_au", "absence_du_au",
         "observation",
     ]
-    writer.writerow(["titre", f"SPA DGF-CDT G7 - {scope}"])
+    writer.writerow(["titre", f"SPA {scope}"])
     writer.writerow(headers)
     for agent in agents:
         item = [agent["categorie_spa"], agent.get("code_grade") or "", agent["nom"], agent["prenom"]]
@@ -227,33 +255,42 @@ def export_spa_xlsx(conn: sqlite3.Connection, agent_ids: list[int], scope: str) 
     agents = _agent_rows(conn, agent_ids, grade_map)
     wb = load_workbook(SPA_TEMPLATE, keep_links=False)
     ws = wb.active
-    delta = max(0, len(agents) - 4)
+
+    first = 12
+    template_capacity = 3
+    delta = max(0, len(agents) - template_capacity)
     if delta:
         merged = [str(rng) for rng in ws.merged_cells.ranges]
         for merged_range in merged:
             ws.unmerge_cells(merged_range)
-        ws.insert_rows(16, delta)
+        ws.insert_rows(15, delta)
         for merged_range in merged:
             min_col, min_row, max_col, max_row = range_boundaries(merged_range)
-            if min_row >= 16:
+            if min_row >= 15:
                 min_row += delta
                 max_row += delta
-            elif max_row >= 16:
+            elif max_row >= 15:
                 max_row += delta
             ws.merge_cells(start_row=min_row, start_column=min_col, end_row=max_row, end_column=max_col)
-    ws["I1"] = f"SPA DGF-CDT G7 - {scope}"
+        for extra_row in range(15, 15 + delta):
+            _copy_row_style(ws, 13, extra_row, max_col=26)
+
+    ws["I1"] = f"SPA {scope}"
     ws["I2"] = "=TODAY()"
-    first, last = 12, 11 + len(agents)
+    last = first + len(agents) - 1
     for row in range(first, max(last, 14) + 1):
         for col in range(1, 27):
             cell = ws.cell(row, col)
             if row <= last:
                 cell.value = None
+
     category_fills = {
-        "OFF": "FFFF00", "S/OFF": "00B050", "EVAT": "F4B183", "CIVIL": "00B0F0",
+        "OFF": "FFFFFF", "S/OFF": "00B050", "EVAT": "F4B183", "CIVIL": "00B0F0",
     }
     for index, person in enumerate(agents):
         row = first + index
+        if row > 14:
+            _copy_row_style(ws, 13, row, max_col=26)
         ws.cell(row, 2, person["categorie_spa"] or None)
         ws.cell(row, 3, person.get("code_grade"))
         ws.cell(row, 4, person["nom"])
@@ -285,6 +322,7 @@ def export_spa_xlsx(conn: sqlite3.Connection, agent_ids: list[int], scope: str) 
             ws.cell(row, start_col, "\n".join(starts) or None)
             ws.cell(row, end_col, "\n".join(ends) or None)
         ws.cell(row, 26, "\n".join(dict.fromkeys(notes)) or None)
+
     if agents:
         for col in range(2, 6):
             letter = ws.cell(4, col).column_letter
@@ -294,6 +332,7 @@ def export_spa_xlsx(conn: sqlite3.Connection, agent_ids: list[int], scope: str) 
         ws["F5"] = "=SUM(B5:E5)"
         ws["F6"] = "=SUM(B6:E6)"
         ws["F7"] = "=SUM(B7:E7)"
+
     output = io.BytesIO()
     wb.calculation.fullCalcOnLoad = True
     wb.calculation.forceFullCalc = True

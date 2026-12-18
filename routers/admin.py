@@ -5,19 +5,17 @@ from typing import Callable
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from routers.admin_common import (ForcePosition, RoleUpdate, _require_admin)
-from routers.admin_agents import build_admin_agents_router
-from routers.admin_positions import build_admin_positions_router
-from routers.spa_exchange import build_admin_spa_router
-from routers.rationnaire_exchange import build_admin_rationnaire_router
-from routers.admin_notifications import build_admin_notifications_router
-
 from db.connection import DatabaseConnectionManager
+from routers.admin_agents import build_admin_agents_router
+from routers.admin_common import ForcePosition, RoleUpdate, _require_admin
+from routers.admin_notifications import build_admin_notifications_router
+from routers.admin_positions import build_admin_positions_router
+from routers.rationnaire_exchange import build_admin_rationnaire_router
+from routers.spa_exchange import build_admin_spa_router
 from services.admin_csv import apply_agent_import, parse_agent_csv, stage_agent_import
-from services.admin_dashboard import (
-    DEFAULT_MAX_ABS_EXCEP_HEURES,
-    build_admin_dashboard,
-)
+from services.admin_dashboard import DEFAULT_MAX_ABS_EXCEP_HEURES, build_admin_dashboard
+
+MAX_CSV_SIZE_BYTES = 5 * 1024 * 1024
 
 
 class AbsenceExcepParamUpdate(BaseModel):
@@ -37,10 +35,14 @@ class PositionTypeCreate(BaseModel):
     necessite_validation: int = Field(default=1, ge=0, le=1)
 
 
-def _save_max_abs_excep_heures_db(conn: sqlite3.Connection, hours: float) -> float:
-    normalized = round(float(hours), 2)
-    value_str = str(normalized)
-
+def _upsert_app_param(
+    conn: sqlite3.Connection,
+    key: str,
+    value_str: str,
+    *,
+    data_type: str,
+    description: str,
+) -> None:
     cols = {
         row[1]
         for row in conn.execute("PRAGMA table_info(parametres_application);").fetchall()
@@ -51,151 +53,124 @@ def _save_max_abs_excep_heures_db(conn: sqlite3.Connection, hours: float) -> flo
             conn.execute(
                 """
                 INSERT INTO parametres_application (cle, valeur, date_maj)
-                VALUES ('max_heures_abs_excep_jour', ?, CURRENT_TIMESTAMP)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(cle) DO UPDATE SET
                     valeur = excluded.valeur,
                     date_maj = CURRENT_TIMESTAMP;
                 """,
-                (value_str,),
+                (key, value_str),
             )
         else:
             conn.execute(
                 """
                 INSERT INTO parametres_application (cle, valeur)
-                VALUES ('max_heures_abs_excep_jour', ?)
+                VALUES (?, ?)
                 ON CONFLICT(cle) DO UPDATE SET
                     valeur = excluded.valeur;
                 """,
-                (value_str,),
+                (key, value_str),
             )
-    elif {"cle_parametre", "valeur_parametre"}.issubset(cols):
+        return
+
+    if {"cle_parametre", "valeur_parametre"}.issubset(cols):
         existing = conn.execute(
-            "SELECT 1 FROM parametres_application WHERE cle_parametre = 'max_heures_abs_excep_jour';"
+            "SELECT 1 FROM parametres_application WHERE cle_parametre = ?;",
+            (key,),
         ).fetchone()
         if existing:
             conn.execute(
                 """
                 UPDATE parametres_application
                 SET valeur_parametre = ?
-                WHERE cle_parametre = 'max_heures_abs_excep_jour';
+                WHERE cle_parametre = ?;
                 """,
-                (value_str,),
+                (value_str, key),
             )
         else:
-            type_col = ", type_donnee" if "type_donnee" in cols else ""
-            type_val = ", 'FLOAT'" if "type_donnee" in cols else ""
-            desc_col = ", description" if "description" in cols else ""
-            desc_val = (
-                ", 'Limite journalière des absences exceptionnelles (heures)'"
-                if "description" in cols
-                else ""
-            )
+            extra_cols = []
+            extra_vals = []
+            if "type_donnee" in cols:
+                extra_cols.append("type_donnee")
+                extra_vals.append(data_type)
+            if "description" in cols:
+                extra_cols.append("description")
+                extra_vals.append(description)
+
+            col_sql = "".join(f", {c}" for c in extra_cols)
+            placeholders = "".join(", ?" for _ in extra_vals)
             conn.execute(
                 f"""
                 INSERT INTO parametres_application (
-                    cle_parametre, valeur_parametre{type_col}{desc_col}
-                ) VALUES ('max_heures_abs_excep_jour', ?{type_val}{desc_val});
+                    cle_parametre, valeur_parametre{col_sql}
+                ) VALUES (?, ?{placeholders});
                 """,
-                (value_str,),
+                (key, value_str, *extra_vals),
             )
-    else:
-        raise HTTPException(
-            status_code=500,
-            detail="Structure de la table parametres_application non reconnue.",
-        )
+        return
 
+    raise HTTPException(
+        status_code=500,
+        detail="Structure de la table parametres_application non reconnue.",
+    )
+
+
+def _save_max_abs_excep_heures_db(conn: sqlite3.Connection, hours: float) -> float:
+    normalized = round(float(hours), 2)
+    _upsert_app_param(
+        conn,
+        "max_heures_abs_excep_jour",
+        str(normalized),
+        data_type="FLOAT",
+        description="Limite journalière des absences exceptionnelles (heures)",
+    )
     return normalized
 
 
 def _save_workflow_levels_db(conn: sqlite3.Connection, levels: int) -> int:
-    value_str = str(int(levels))
-    cols = {
-        row[1]
-        for row in conn.execute("PRAGMA table_info(parametres_application);").fetchall()
-    }
-
-    if {"cle", "valeur"}.issubset(cols):
-        if "date_maj" in cols:
-            conn.execute(
-                """
-                INSERT INTO parametres_application (cle, valeur, date_maj)
-                VALUES ('workflow_niveaux_validation', ?, CURRENT_TIMESTAMP)
-                ON CONFLICT(cle) DO UPDATE SET
-                    valeur = excluded.valeur,
-                    date_maj = CURRENT_TIMESTAMP;
-                """,
-                (value_str,),
-            )
-        else:
-            conn.execute(
-                """
-                INSERT INTO parametres_application (cle, valeur)
-                VALUES ('workflow_niveaux_validation', ?)
-                ON CONFLICT(cle) DO UPDATE SET
-                    valeur = excluded.valeur;
-                """,
-                (value_str,),
-            )
-    elif {"cle_parametre", "valeur_parametre"}.issubset(cols):
-        existing = conn.execute(
-            "SELECT 1 FROM parametres_application WHERE cle_parametre = 'workflow_niveaux_validation';"
-        ).fetchone()
-        if existing:
-            conn.execute(
-                """
-                UPDATE parametres_application
-                SET valeur_parametre = ?
-                WHERE cle_parametre = 'workflow_niveaux_validation';
-                """,
-                (value_str,),
-            )
-        else:
-            type_col = ", type_donnee" if "type_donnee" in cols else ""
-            type_val = ", 'INT'" if "type_donnee" in cols else ""
-            desc_col = ", description" if "description" in cols else ""
-            desc_val = (
-                ", 'Nombre de niveaux de validation requis (1 à 3)'"
-                if "description" in cols
-                else ""
-            )
-            conn.execute(
-                f"""
-                INSERT INTO parametres_application (
-                    cle_parametre, valeur_parametre{type_col}{desc_col}
-                ) VALUES ('workflow_niveaux_validation', ?{type_val}{desc_val});
-                """,
-                (value_str,),
-            )
-    else:
-        raise HTTPException(
-            status_code=500,
-            detail="Structure de la table parametres_application non reconnue.",
-        )
-
-    return int(levels)
+    normalized = int(levels)
+    _upsert_app_param(
+        conn,
+        "workflow_niveaux_validation",
+        str(normalized),
+        data_type="INT",
+        description="Nombre de niveaux de validation requis (1 à 3)",
+    )
+    return normalized
 
 
 def build_admin_router(*, get_db_manager: Callable, get_current_agent: Callable) -> APIRouter:
     router = APIRouter()
-    router.include_router(build_admin_agents_router(
-        get_db_manager=get_db_manager, get_current_agent=get_current_agent
-    ))
-    router.include_router(build_admin_positions_router(
-        get_db_manager=get_db_manager, get_current_agent=get_current_agent
-    ))
-    router.include_router(build_admin_spa_router(
-        get_db_manager=get_db_manager, get_current_agent=get_current_agent
-    ))
-    router.include_router(build_admin_rationnaire_router(
-        get_db_manager=get_db_manager, get_current_agent=get_current_agent
-    ))
-    router.include_router(build_admin_notifications_router(
-        get_db_manager=get_db_manager, get_current_agent=get_current_agent
-    ))
+    router.include_router(
+        build_admin_agents_router(
+            get_db_manager=get_db_manager, get_current_agent=get_current_agent
+        )
+    )
+    router.include_router(
+        build_admin_positions_router(
+            get_db_manager=get_db_manager, get_current_agent=get_current_agent
+        )
+    )
+    router.include_router(
+        build_admin_spa_router(
+            get_db_manager=get_db_manager, get_current_agent=get_current_agent
+        )
+    )
+    router.include_router(
+        build_admin_rationnaire_router(
+            get_db_manager=get_db_manager, get_current_agent=get_current_agent
+        )
+    )
+    router.include_router(
+        build_admin_notifications_router(
+            get_db_manager=get_db_manager, get_current_agent=get_current_agent
+        )
+    )
 
     @router.get("/api/admin/dashboard")
-    def admin_dashboard(agent: dict = Depends(get_current_agent),
-                        db: DatabaseConnectionManager = Depends(get_db_manager)):
+    def admin_dashboard(
+        agent: dict = Depends(get_current_agent),
+        db: DatabaseConnectionManager = Depends(get_db_manager),
+    ):
         with db.connect() as conn:
             _require_admin(conn, agent)
             conn.row_factory = sqlite3.Row
@@ -240,7 +215,10 @@ def build_admin_router(*, get_db_manager: Callable, get_current_agent: Callable)
         libelle_clean = payload.libelle.strip()
         categorie_clean = payload.categorie.strip().upper()
         if not code_clean or not libelle_clean or not categorie_clean:
-            raise HTTPException(status_code=400, detail="Code, libellé et catégorie sont obligatoires.")
+            raise HTTPException(
+                status_code=400,
+                detail="Code, libellé et catégorie sont obligatoires.",
+            )
 
         with db.connect(immediate=True) as conn:
             _require_admin(conn, agent)
@@ -249,24 +227,34 @@ def build_admin_router(*, get_db_manager: Callable, get_current_agent: Callable)
                 (code_clean,),
             ).fetchone()
             if existing:
-                raise HTTPException(status_code=409, detail=f"Le code '{code_clean}' existe déjà.")
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Le code '{code_clean}' existe déjà.",
+                )
 
-            cur = conn.execute(
-                """
-                INSERT INTO types_positions (
-                    code_type, libelle, categorie, couleur_hex,
-                    compte_rationnaire, necessite_validation, actif
-                ) VALUES (?, ?, ?, ?, ?, ?, 1);
-                """,
-                (
-                    code_clean,
-                    libelle_clean,
-                    categorie_clean,
-                    payload.couleur_hex,
-                    payload.compte_rationnaire,
-                    payload.necessite_validation,
-                ),
-            )
+            try:
+                cur = conn.execute(
+                    """
+                    INSERT INTO types_positions (
+                        code_type, libelle, categorie, couleur_hex,
+                        compte_rationnaire, necessite_validation, actif
+                    ) VALUES (?, ?, ?, ?, ?, ?, 1);
+                    """,
+                    (
+                        code_clean,
+                        libelle_clean,
+                        categorie_clean,
+                        payload.couleur_hex,
+                        payload.compte_rationnaire,
+                        payload.necessite_validation,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Conflit lors de la création du type de position : {exc}",
+                ) from exc
+
             return {
                 "status": "ok",
                 "id_type_position": cur.lastrowid,
@@ -275,35 +263,63 @@ def build_admin_router(*, get_db_manager: Callable, get_current_agent: Callable)
             }
 
     @router.post("/api/admin/agents/import-csv")
-    async def import_agents_csv(file: UploadFile = File(...),
-                                agent: dict = Depends(get_current_agent),
-                                db: DatabaseConnectionManager = Depends(get_db_manager)):
+    async def import_agents_csv(
+        file: UploadFile = File(...),
+        agent: dict = Depends(get_current_agent),
+        db: DatabaseConnectionManager = Depends(get_db_manager),
+    ):
         if not file.filename or not file.filename.lower().endswith(".csv"):
-            raise HTTPException(status_code=400, detail="Veuillez sélectionner un fichier .csv.")
-        raw = await file.read(5 * 1024 * 1024 + 1)
-        if len(raw) > 5 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="Le fichier CSV dépasse la limite de 5 Mo.")
+            raise HTTPException(
+                status_code=400,
+                detail="Veuillez sélectionner un fichier .csv.",
+            )
+        raw = await file.read(MAX_CSV_SIZE_BYTES + 1)
+        if len(raw) > MAX_CSV_SIZE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Le fichier CSV dépasse la limite de 5 Mo.",
+            )
         if not raw:
             raise HTTPException(status_code=400, detail="Le fichier CSV est vide.")
         try:
             rows = parse_agent_csv(raw)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         with db.connect(immediate=True) as conn:
             actor = _require_admin(conn, agent)
             conn.row_factory = sqlite3.Row
             staged, errors = stage_agent_import(rows, conn)
             if errors:
-                raise HTTPException(status_code=422, detail={"message": "Import annulé : corrigez les lignes signalées.", "errors": errors[:100]})
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "message": "Import annulé : corrigez les lignes signalées.",
+                        "errors": errors[:100],
+                    },
+                )
             if not staged:
-                raise HTTPException(status_code=400, detail="Aucune ligne exploitable dans le fichier CSV.")
+                raise HTTPException(
+                    status_code=400,
+                    detail="Aucune ligne exploitable dans le fichier CSV.",
+                )
 
             try:
-                created, updated = apply_agent_import(conn, staged, actor, file.filename)
+                created, updated, created_sections = apply_agent_import(
+                    conn, staged, actor, file.filename
+                )
             except sqlite3.IntegrityError as exc:
-                raise HTTPException(status_code=409, detail=f"Import annulé : conflit de données (login ou matricule unique). {exc}")
-            return {"status": "ok", "created": created, "updated": updated,
-                    "created_sections": [], "created_roles": [], "errors": []}
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Import annulé : conflit de données (login ou matricule unique). {exc}",
+                ) from exc
+            return {
+                "status": "ok",
+                "created": created,
+                "updated": updated,
+                "created_sections": created_sections,
+                "created_roles": [],
+                "errors": [],
+            }
 
     return router

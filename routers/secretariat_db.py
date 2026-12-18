@@ -52,9 +52,10 @@ def build_secretariat_db_router(
     router = APIRouter()
 
     def _authorize(conn: sqlite3.Connection, agent: dict) -> None:
-        _check_secretariat_access(agent)
         if require_secretariat is not None:
             require_secretariat(conn, agent)
+        else:
+            _check_secretariat_access(agent)
 
     @router.get("/api/secretariat/database")
     def get_secretariat_database(

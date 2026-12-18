@@ -22,6 +22,10 @@ class NotificationScheduleUpdate(BaseModel):
     hour: int = Field(ge=0, le=23)
     minute: int = Field(ge=0, le=59)
     recipient_agent_ids: list[int]
+    # Rationnaire : un jour fixe par semaine. SPA : un ou plusieurs jours (0 = lundi … 6 = dimanche).
+    # Les champs non envoyés conservent la valeur déjà enregistrée.
+    day_of_week: int | None = Field(default=None, ge=0, le=6)
+    days_of_week: list[int] | None = None
 
 
 class NotificationConfigUpdate(BaseModel):
@@ -69,7 +73,11 @@ def build_admin_notifications_router(*, get_db_manager: Callable, get_current_ag
         agent: dict = Depends(get_current_agent),
         db: DatabaseConnectionManager = Depends(get_db_manager),
     ):
-        submitted = payload.model_dump() if hasattr(payload, "model_dump") else payload.dict()
+        submitted = (
+            payload.model_dump(exclude_unset=True)
+            if hasattr(payload, "model_dump")
+            else payload.dict(exclude_unset=True)
+        )
         with db.connect(immediate=True) as conn:
             actor_id = _require_admin(conn, agent)
             try:

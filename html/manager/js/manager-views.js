@@ -112,7 +112,7 @@ export function renderTilesSettings(state) {
             type="checkbox"
             data-tile-toggle="${tile.id}"
             ${tile.visible ? "checked" : ""}
-            class="rounded border-marianne-border text-[#1e3a6e]"
+            class="rounded border-marianne-border text-marianne-blue"
           />
           <span class="font-medium text-slate-800">${escapeHtml(tile.label)}</span>
         </label>
@@ -132,7 +132,7 @@ export function renderTilesSettings(state) {
             data-tile-idx="${idx}"
             ${idx === 0 ? "disabled" : ""}
             title="Monter"
-            class="px-2 py-1 rounded border border-marianne-border hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+            class="pg-btn pg-btn--secondary pg-btn--sm"
           >
             ↑
           </button>
@@ -142,7 +142,7 @@ export function renderTilesSettings(state) {
             data-tile-idx="${idx}"
             ${idx === state.tiles.length - 1 ? "disabled" : ""}
             title="Descendre"
-            class="px-2 py-1 rounded border border-marianne-border hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+            class="pg-btn pg-btn--secondary pg-btn--sm"
           >
             ↓
           </button>
@@ -241,8 +241,8 @@ export function renderRationnaire(rows = [], data = {}, state = {}) {
           >
             ${sectionOptions}
           </select>
-          <button type="button" data-manager-rationnaire-export="csv" class="rounded border border-emerald-300 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50">Exporter CSV (2 semaines)</button>
-          <button type="button" data-manager-rationnaire-export="xlsx" class="rounded bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800">Exporter XLSX</button>
+          <button type="button" data-manager-rationnaire-export="csv" class="pg-btn pg-btn--secondary pg-btn--sm">Exporter CSV </button>
+          <button type="button" data-manager-rationnaire-export="xlsx" class="pg-btn pg-btn--success pg-btn--sm">Exporter XLSX</button>
         </div>
       </div>
       <p id="manager-rationnaire-export-feedback" role="status" class="mb-2 min-h-[1rem] text-[11px]"></p>
@@ -296,12 +296,7 @@ export function switchNav(navKey, state) {
 
   document.querySelectorAll(".mgr-nav-btn").forEach((btn) => {
     const isActive = btn.dataset.nav === navKey;
-    btn.classList.toggle("bg-[#e8eef7]", isActive);
-    btn.classList.toggle("text-[#1e3a6e]", isActive);
-    btn.classList.toggle("font-semibold", isActive);
-    btn.classList.toggle("border-[#1e3a6e]", isActive);
-    btn.classList.toggle("border-transparent", !isActive);
-    btn.classList.toggle("text-slate-700", !isActive);
+    btn.classList.toggle("is-active", isActive);
   });
 
   const centerTiles = document.getElementById("mgr-center-tiles");
@@ -365,17 +360,32 @@ export function renderSelects(data, state) {
 
   const sections = data.sections || [];
   const currentService = String(state.serviceId ?? "");
-  for (const selector of ["#mgr-filter-service", "#mgr-team-filter-service","#mgr-rationnaire-filter-service"]) {
+  for (const selector of [
+    "#mgr-filter-service",
+    "#mgr-team-filter-service",
+    "#mgr-rationnaire-filter-service",
+    "#manager-spa-section-select",
+  ]) {
     const sel = document.querySelector(selector);
     if (!sel) continue;
-    sel.replaceChildren(new Option("Toutes les sections", ""));
+    const defaultLabel =
+      selector === "#manager-spa-section-select" ? "Toutes mes sections" : "Toutes les sections";
+    const previousValue = selector === "#manager-spa-section-select" ? sel.value : currentService;
+    sel.replaceChildren(new Option(defaultLabel, ""));
     for (const srv of sections) {
       const label = srv.code_section
         ? `${srv.nom_service} (${srv.code_section})`
         : (srv.nom_service || `Section #${srv.id_service}`);
       sel.add(new Option(label, String(srv.id_service)));
     }
-    sel.value = currentService;
+    if (
+      previousValue &&
+      Array.from(sel.options).some((opt) => opt.value === previousValue)
+    ) {
+      sel.value = previousValue;
+    } else {
+      sel.value = currentService;
+    }
   }
 
   const types = data.types_positions || [];
@@ -532,13 +542,13 @@ export function renderPendingRequests(requests, state, onDecision) {
     const actions = document.createElement("td");
     actions.className = "py-2 px-3 whitespace-nowrap space-x-1";
     for (const [action, label, style] of [
-      ["VALIDER", "Valider", "bg-emerald-600 hover:bg-emerald-700"],
-      ["REFUSER", "Refuser", "bg-rose-600 hover:bg-rose-700"],
+      ["VALIDER", "Valider", "pg-btn--success"],
+      ["REFUSER", "Refuser", "pg-btn--danger"],
     ]) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label;
-      button.className = `px-2 py-1 rounded text-white font-semibold ${style}`;
+      button.className = `pg-btn pg-btn--sm ${style}`;
       button.disabled = !canValidateInCurrentContext(state);
       button.addEventListener("click", () => onDecision(request.id_position, action));
       actions.append(button);

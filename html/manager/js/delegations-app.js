@@ -122,7 +122,7 @@ function renderDelegations(rows) {
     if (active) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "rounded border border-rose-300 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50";
+      button.className = "pg-btn pg-btn--danger-outline pg-btn--sm";
       button.textContent = "Clôturer";
       button.addEventListener("click", async () => {
         if (!window.confirm("Clôturer cette suppléance ? L'historique sera conservé.")) return;

@@ -18,7 +18,7 @@ import {
   renderTeamList,
   renderTilesSettings,
   switchNav,
-} from "./manager-views.js?v=7";
+} from "./manager-views.js?v=8";
 
 const today = toLocalIsoDate(new Date());
 const state = {
@@ -132,9 +132,30 @@ function closeRefuseModal() {
   refuseModal?.classList.remove("flex");
 }
 
+function getSelectedServiceId() {
+  const selectEl = document.getElementById("mgr-filter-service");
+  const fromSelect = String(selectEl?.value ?? "").trim();
+  if (fromSelect) return fromSelect;
+  return String(state.serviceId ?? "").trim();
+}
+
+function getSpaExportServiceId() {
+  const spaSelect = document.getElementById("manager-spa-section-select");
+  const fromSpa = String(spaSelect?.value ?? "").trim();
+  if (fromSpa) return fromSpa;
+  return getSelectedServiceId();
+}
+
+function extractFilename(disposition, fallback) {
+  if (!disposition) return fallback;
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) return decodeURIComponent(utf8Match[1]);
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  return match?.[1] || fallback;
+}
+
 async function loadPartials() {
   const partials = [
-    ["#mgr-header-slot", "/html/manager/partials/header.html"],
     ["#mgr-sidebar-slot", "/html/manager/partials/sidebar.html"],
     ["#mgr-kpis-slot", "/html/manager/partials/kpis.html"],
     ["#mgr-planning-slot", "/html/manager/partials/planning.html"],
@@ -281,7 +302,8 @@ function bindEvents() {
     button.disabled = true;
     try {
       const exportParams = new URLSearchParams({ format });
-      if (state.serviceId) exportParams.set("service_id", state.serviceId);
+      const serviceId = getSelectedServiceId();
+      if (serviceId) exportParams.set("service_id", serviceId);
       const response = await fetch(`/api/manager/rationnaire/export?${exportParams.toString()}`, {
         credentials: "same-origin", cache: "no-store",
       });
@@ -289,10 +311,14 @@ function bindEvents() {
         const body = await response.json().catch(() => ({}));
         throw new Error(body.detail || `Erreur HTTP ${response.status}`);
       }
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `effectif-rationnaire.${format}`;
+      link.download = extractFilename(
+        response.headers.get("Content-Disposition"),
+        `effectif-rationnaire.${format}`
+      );
       link.click();
       URL.revokeObjectURL(url);
       if (status) {
@@ -547,15 +573,25 @@ async function init() {
         const status = document.getElementById("manager-spa-feedback");
         button.disabled = true;
         try {
-          const response = await fetch(`/api/manager/spa/export?format=${format}`, { credentials: "same-origin", cache: "no-store" });
+          const exportParams = new URLSearchParams({ format });
+          const serviceId = getSpaExportServiceId();
+          if (serviceId) exportParams.set("service_id", serviceId);
+          const response = await fetch(`/api/manager/spa/export?${exportParams.toString()}`, {
+            credentials: "same-origin",
+            cache: "no-store",
+          });
           if (!response.ok) {
             const body = await response.json().catch(() => ({}));
             throw new Error(body.detail || `Erreur HTTP ${response.status}`);
           }
-          const url = URL.createObjectURL(await response.blob());
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
           const link = document.createElement("a");
           link.href = url;
-          link.download = `planning-spa.${format}`;
+          link.download = extractFilename(
+            response.headers.get("Content-Disposition"),
+            `planning-spa.${format}`
+          );
           link.click();
           URL.revokeObjectURL(url);
           if (status) { status.textContent = "Export SPA téléchargé."; status.className = "text-[11px] min-h-[1rem] text-emerald-700"; }

@@ -1,0 +1,50 @@
+<section class="sec-card sec-filters">
+  <div class="sec-filters-left">
+    <div class="sec-field">
+      <label for="sec-filter-service" class="sec-label">Service</label>
+      <select id="sec-filter-service" class="sec-select">
+        <option value="">Tous les services</option>
+      </select>
+    </div>
+    <div class="sec-field">
+      <label for="sec-filter-position" class="sec-label">Position</label>
+      <select id="sec-filter-position" class="sec-select">
+        <option value="">Toutes les positions</option>
+        <option value="PRESENT">Présents</option>
+        <option value="MISSION">En mission</option>
+        <option value="ABSENT">Absents / Congés</option>
+      </select>
+    </div>
+    <div class="sec-field">
+      <label for="sec-filter-search" class="sec-label">Agent (nom, matricule)</label>
+      <input id="sec-filter-search" type="search" placeholder="Rechercher..." class="sec-input" />
+    </div>
+    <button id="sec-btn-refresh" type="button" class="pg-btn pg-btn--primary">Actualiser</button>
+  </div>
+
+  <div class="sec-month-nav">
+    <button id="sec-prev-month" type="button" class="pg-btn pg-btn--secondary" aria-label="Mois précédent">◀</button>
+    <span id="sec-month-label" class="sec-month-label">—</span>
+    <button id="sec-next-month" type="button" class="pg-btn pg-btn--secondary" aria-label="Mois suivant">▶</button>
+    <button id="sec-today-month" type="button" class="pg-btn pg-btn--secondary">Aujourd'hui</button>
+  </div>
+</section>
+
+<section id="sec-overview-kpis" class="sec-kpis" aria-label="Synthèse de la situation">
+  <button type="button" data-quick-pos="" class="sec-kpi-btn is-active">
+    <span class="sec-kpi-label">Effectif filtré</span>
+    <span id="sec-kpi-total" class="sec-kpi-value">0</span>
+  </button>
+  <button type="button" data-quick-pos="PRESENT" class="sec-kpi-btn">
+    <span class="sec-kpi-label">Présents</span>
+    <span id="sec-kpi-present" class="sec-kpi-value">0</span>
+  </button>
+  <button type="button" data-quick-pos="MISSION" class="sec-kpi-btn">
+    <span class="sec-kpi-label">En mission</span>
+    <span id="sec-kpi-mission" class="sec-kpi-value">0</span>
+  </button>
+  <button type="button" data-quick-pos="ABSENT" class="sec-kpi-btn">
+    <span class="sec-kpi-label">Absents / Congés</span>
+    <span id="sec-kpi-absent" class="sec-kpi-value">0</span>
+  </button>
+</section>

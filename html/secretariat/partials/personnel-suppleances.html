@@ -1,0 +1,47 @@
+<section id="sec-panel-personnel" class="sec-panel sec-card sec-card--flush hidden">
+  <div class="sec-panel-header">
+    <div>
+      <h2 class="sec-panel-title">Répertoire du personnel</h2>
+      <p class="sec-panel-desc">Informations issues de la table agents avec résolution des libellés associés (sans identifiants techniques).</p>
+    </div>
+    <div class="sec-export-group">
+      <span id="sec-personnel-count" class="sec-muted">0 agent(s)</span>
+      <button type="button" data-export-tab="personnel" data-export-fmt="csv" class="pg-btn pg-btn--secondary">Export CSV</button>
+      <button type="button" data-export-tab="personnel" data-export-fmt="xlsx" class="pg-btn pg-btn--primary">Export XLSX</button>
+    </div>
+  </div>
+  <div class="sec-table-wrap">
+    <table class="sec-table">
+      <thead>
+        <tr>
+          <th>Matricule</th><th>Nom</th><th>Prénom</th><th>Grade</th><th>Catégorie</th><th>Service</th><th>Rôle</th><th>Responsable N+1</th><th>Login Windows</th><th>Email</th><th>Statut</th>
+        </tr>
+      </thead>
+      <tbody id="sec-personnel-tbody"></tbody>
+    </table>
+  </div>
+</section>
+
+<section id="sec-panel-suppleances" class="sec-panel sec-card sec-card--flush hidden">
+  <div class="sec-panel-header">
+    <div>
+      <h2 class="sec-panel-title">Suivi des suppléances</h2>
+      <p class="sec-panel-desc">Titulaires et suppléants affichés avec leurs grades et libellés (sans identifiants techniques).</p>
+    </div>
+    <div class="sec-export-group">
+      <span id="sec-suppleances-count" class="sec-muted">0 suppléance(s)</span>
+      <button type="button" data-export-tab="suppleances" data-export-fmt="csv" class="pg-btn pg-btn--secondary">Export CSV</button>
+      <button type="button" data-export-tab="suppleances" data-export-fmt="xlsx" class="pg-btn pg-btn--primary">Export XLSX</button>
+    </div>
+  </div>
+  <div class="sec-table-wrap">
+    <table class="sec-table">
+      <thead>
+        <tr>
+          <th>Titulaire</th><th>Suppléant</th><th>Service</th><th>Du</th><th>Au</th><th>Statut</th><th>Motif</th>
+        </tr>
+      </thead>
+      <tbody id="sec-suppleances-tbody"></tbody>
+    </table>
+  </div>
+</section>

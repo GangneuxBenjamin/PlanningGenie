@@ -233,7 +233,7 @@ export class MonthCalendarView {
     dropdown.innerHTML = `
       <div class="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-200">
         <span class="font-semibold text-slate-900 truncate">${escapeHtml(headerTitle)}</span>
-        <button type="button" data-dd-close class="text-slate-400 hover:text-slate-700 text-base leading-none px-1 cursor-pointer" title="Fermer">×</button>
+        <button type="button" data-dd-close class="pg-btn pg-btn--ghost" title="Fermer">×</button>
       </div>
 
       <div data-dd-feedback class="hidden mb-2 rounded border px-2.5 py-1.5 text-[11px]"></div>
@@ -287,12 +287,12 @@ export class MonthCalendarView {
         <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-200">
           ${
             isEdit
-              ? `<button type="button" data-dd-delete class="px-2.5 py-1 rounded border border-red-300 bg-red-50 text-red-700 hover:bg-red-100 font-medium cursor-pointer">Supprimer</button>`
+              ? `<button type="button" data-dd-delete class="pg-btn pg-btn--danger-outline pg-btn--sm">Supprimer</button>`
               : `<span></span>`
           }
           <div class="flex items-center gap-1.5">
-            <button type="button" data-dd-cancel class="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">Annuler</button>
-            <button type="submit" class="px-3 py-1 rounded bg-marianne-blue text-white font-semibold hover:opacity-95 cursor-pointer">Enregistrer</button>
+            <button type="button" data-dd-cancel class="pg-btn pg-btn--secondary pg-btn--sm">Annuler</button>
+            <button type="submit" class="pg-btn pg-btn--primary pg-btn--sm">Enregistrer</button>
           </div>
         </div>
       </form>

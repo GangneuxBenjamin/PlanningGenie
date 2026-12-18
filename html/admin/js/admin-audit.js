@@ -1,8 +1,10 @@
 export function setupAdminAudit({ adminState, escapeHtml }) {
-  function extractRefusalReason(entry) {
+  function extractReason(entry) {
     if (!entry || typeof entry !== "object") return "";
 
     const raw =
+      entry.motif_suppression ??
+      entry.raison_suppression ??
       entry.motif_refus ??
       entry.raison_refus ??
       entry.commentaire_refus ??
@@ -11,6 +13,7 @@ export function setupAdminAudit({ adminState, escapeHtml }) {
       entry.commentaire ??
       entry.justification ??
       entry.detail_motif ??
+      entry.motif ??
       entry.raison ??
       "";
 
@@ -35,6 +38,22 @@ export function setupAdminAudit({ adminState, escapeHtml }) {
     return text.includes("refus") || text.includes("rejet");
   }
 
+  function isDeletedEntry(entry) {
+    const text = [
+      entry?.action,
+      entry?.type_action,
+      entry?.operation,
+      entry?.decision,
+      entry?.details,
+      entry?.statut,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+
+    return text.includes("suppr") || text.includes("delete");
+  }
+
   function formatStatutBadge(statutRaw) {
     const s = String(statutRaw || "").trim().toUpperCase();
     if (s.startsWith("VALID")) {
@@ -49,27 +68,42 @@ export function setupAdminAudit({ adminState, escapeHtml }) {
         cls: "bg-rose-100 text-rose-800 border border-rose-200",
       };
     }
+    if (s.includes("SUPPR") || s.includes("DELETE")) {
+      return {
+        label: "Supprimé",
+        cls: "bg-rose-100 text-rose-900 border border-rose-300",
+      };
+    }
     return {
       label: "En Attente",
       cls: "bg-amber-100 text-amber-800 border border-amber-200",
     };
   }
 
+  function parseTimestamp(value) {
+    if (!value || value === "—") return 0;
+    const normalized = String(value).replace(" ", "T");
+    const ms = Date.parse(normalized);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
   function renderAuditTable(auditRows = [], absenceRequests = []) {
     const tbody = document.getElementById("admin-audit-tbody");
     if (!tbody) return;
 
-    const rowsAudit = Array.isArray(auditRows) && auditRows.length
-      ? auditRows
-      : Array.isArray(adminState.audit)
-      ? adminState.audit
-      : [];
+    const rowsAudit =
+      Array.isArray(auditRows) && auditRows.length
+        ? auditRows
+        : Array.isArray(adminState.audit)
+        ? adminState.audit
+        : [];
 
-    const rowsAbsences = Array.isArray(absenceRequests) && absenceRequests.length
-      ? absenceRequests
-      : Array.isArray(adminState.absenceRequests)
-      ? adminState.absenceRequests
-      : [];
+    const rowsAbsences =
+      Array.isArray(absenceRequests) && absenceRequests.length
+        ? absenceRequests
+        : Array.isArray(adminState.absenceRequests)
+        ? adminState.absenceRequests
+        : [];
 
     const filterVal = (document.getElementById("admin-audit-filter")?.value || "")
       .trim()
@@ -105,20 +139,23 @@ export function setupAdminAudit({ adminState, escapeHtml }) {
       const decisionText = valideur ? `${badge.label} (${valideur})` : badge.label;
 
       const refused = isRefusedEntry(req);
-      const reason = extractRefusalReason(req);
+      const reason = refused ? extractReason(req) : "";
+
+      const horodatage =
+        req.date_derniere_modif ||
+        req.date_saisie ||
+        req.date_decision ||
+        req.date_debut ||
+        "—";
 
       return {
-        horodatage:
-          req.date_derniere_modif ||
-          req.date_saisie ||
-          req.date_decision ||
-          req.date_debut ||
-          "—",
+        horodatage,
+        sortTs: parseTimestamp(horodatage),
         agent: agentNom,
         operation,
         decisionText,
         badgeCls: badge.cls,
-        isRefused: refused,
+        reasonLabel: refused ? "Raison du refus :" : "",
         reason,
         searchBlob: `${agentNom} ${operation} ${decisionText} ${reason} ${req.statut_global || ""}`.toLowerCase(),
       };
@@ -127,11 +164,13 @@ export function setupAdminAudit({ adminState, escapeHtml }) {
     const auditItems = rowsAudit.map((r) => {
       const auteur =
         `${r.auteur_prenom || ""} ${r.auteur_nom || ""}`.trim() ||
+        r.valideur_login ||
         r.agent ||
         "Système";
 
       const operation =
         r.details ||
+        r.detail ||
         r.operation ||
         r.action ||
         r.type_action ||
@@ -139,9 +178,18 @@ export function setupAdminAudit({ adminState, escapeHtml }) {
 
       const actRaw = r.type_action || r.action || r.decision || "Modifié par Admin";
       const actUpper = String(actRaw).toUpperCase();
+      const deleted = isDeletedEntry(r);
+      const refused = !deleted && isRefusedEntry(r);
 
       let badgeCls = "bg-slate-100 text-slate-700 border border-slate-200";
-      if (actUpper.includes("VALID")) {
+      let decisionText = actRaw;
+
+      if (deleted) {
+        badgeCls = "bg-rose-100 text-rose-900 border border-rose-300";
+        if (actUpper === "SUPPRESSION_AGENT") {
+          decisionText = "Suppression agent";
+        }
+      } else if (actUpper.includes("VALID")) {
         badgeCls = "bg-emerald-100 text-emerald-800 border border-emerald-200";
       } else if (actUpper.includes("REFUS") || actUpper.includes("REJET")) {
         badgeCls = "bg-rose-100 text-rose-800 border border-rose-200";
@@ -149,22 +197,37 @@ export function setupAdminAudit({ adminState, escapeHtml }) {
         badgeCls = "bg-amber-100 text-amber-800 border border-amber-200";
       }
 
-      const reason = extractRefusalReason(r);
-      const refused = isRefusedEntry(r) || Boolean(reason);
+      const reason = extractReason(r);
+      const reasonLabel = deleted
+        ? "Motif de suppression :"
+        : refused || reason
+        ? "Raison du refus :"
+        : "";
+
+      // Si le motif est déjà inclus dans `operation` (ex. "Suppression de X — Motif : Y"),
+      // évite de le répéter deux fois dans la même ligne
+      const cleanReason =
+        reason && String(operation).toLowerCase().includes(reason.toLowerCase())
+          ? ""
+          : reason;
+
+      const horodatage = r.date_action || r.horodatage || r.created_at || r.date || "—";
 
       return {
-        horodatage: r.date_action || r.horodatage || r.created_at || r.date || "—",
+        horodatage,
+        sortTs: parseTimestamp(horodatage),
         agent: auteur,
         operation,
-        decisionText: actRaw,
+        decisionText,
         badgeCls,
-        isRefused: refused,
-        reason,
-        searchBlob: `${auteur} ${operation} ${actRaw} ${reason} ${r.date_action || ""}`.toLowerCase(),
+        reasonLabel: deleted || refused || cleanReason ? reasonLabel : "",
+        reason: cleanReason,
+        showReasonBlock: Boolean(deleted ? cleanReason : refused || cleanReason),
+        searchBlob: `${auteur} ${operation} ${decisionText} ${reason} ${r.date_action || ""}`.toLowerCase(),
       };
     });
 
-    const combined = [...absenceItems, ...auditItems];
+    const combined = [...absenceItems, ...auditItems].sort((a, b) => b.sortTs - a.sortTs);
     const filtered = filterVal
       ? combined.filter((item) => item.searchBlob.includes(filterVal))
       : combined;
@@ -177,9 +240,10 @@ export function setupAdminAudit({ adminState, escapeHtml }) {
     tbody.innerHTML = filtered
       .slice(0, 15)
       .map((item) => {
-        const reasonBlock = item.isRefused
+        const shouldShowReason = item.showReasonBlock ?? Boolean(item.reasonLabel);
+        const reasonBlock = shouldShowReason
           ? `<div class="mt-1 rounded bg-rose-50 border border-rose-200 px-2 py-1 text-[11px] text-rose-800 whitespace-normal">
-               <span class="font-semibold">Raison du refus :</span> ${escapeHtml(
+               <span class="font-semibold">${escapeHtml(item.reasonLabel)}</span> ${escapeHtml(
                  item.reason || "Non précisée"
                )}
              </div>`

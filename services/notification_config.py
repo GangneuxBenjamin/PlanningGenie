@@ -23,12 +23,23 @@ DEFAULT_CONFIG = {
         "enabled": True,
         "hour": 9,
         "minute": 0,
+        "days_of_week": [0, 1, 2, 3, 4, 5, 6],
         "recipient_agent_ids": [],
         "last_attempt_date": None,
         "last_attempt_status": None,
         "last_attempt_message": None,
     },
 }
+
+
+ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
+
+
+def _normalize_days(raw) -> list[int]:
+    """Return sorted unique weekdays (0=lundi..6=dimanche); invalid values are dropped."""
+    if not isinstance(raw, list):
+        return []
+    return sorted({int(v) for v in raw if str(v).isdigit() and 0 <= int(v) <= 6})
 
 
 def get_notification_config(conn: sqlite3.Connection) -> dict:
@@ -57,6 +68,9 @@ def get_notification_config(conn: sqlite3.Connection) -> dict:
                 {int(value) for value in raw_ids if str(value).isdigit()}
             ),
         }
+        if kind == "spa":
+            # Configurations enregistrées avant l'ajout des jours : envoi tous les jours.
+            result[kind]["days_of_week"] = _normalize_days(raw.get("days_of_week")) or list(ALL_DAYS)
     return result
 
 
@@ -101,10 +115,24 @@ def save_notification_config(conn: sqlite3.Connection, submitted: dict, actor_id
             ),
         }
         if kind == "rationnaire":
-            day_of_week = int(item.get("day_of_week", current[kind]["day_of_week"]))
+            raw_day = item.get("day_of_week")
+            day_of_week = current[kind]["day_of_week"] if raw_day is None else int(raw_day)
             if not 0 <= day_of_week <= 6:
                 raise ValueError("Jour de la semaine invalide pour rationnaire.")
             updated[kind]["day_of_week"] = day_of_week
+        else:
+            raw_days = item.get("days_of_week")
+            if raw_days is None:
+                days = current[kind]["days_of_week"]
+            else:
+                if any(int(v) < 0 or int(v) > 6 for v in raw_days):
+                    raise ValueError("Jour de la semaine invalide pour spa.")
+                days = _normalize_days([int(v) for v in raw_days])
+                if not days:
+                    if updated[kind]["enabled"]:
+                        raise ValueError("Sélectionnez au moins un jour d'envoi pour le SPA.")
+                    days = current[kind]["days_of_week"]  # désactivé : on conserve les jours précédents
+            updated[kind]["days_of_week"] = days
     conn.execute(
         """INSERT INTO parametres_application(cle_parametre,valeur_parametre,type_donnee,description)
            VALUES(?,?, 'JSON', ?) ON CONFLICT(cle_parametre) DO UPDATE
@@ -152,6 +180,8 @@ def claim_due_notification(conn: sqlite3.Connection, kind: str, now: datetime) -
     if (int(item["hour"]), int(item["minute"])) > (now.hour, now.minute):
         return "not_due", []
     if kind == "rationnaire" and now.weekday() != int(item.get("day_of_week", 2)):
+        return "not_due", []
+    if kind == "spa" and now.weekday() not in item["days_of_week"]:
         return "not_due", []
     run_date = now.date().isoformat()
     if item.get("last_attempt_date") == run_date:

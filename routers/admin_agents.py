@@ -1,5 +1,6 @@
 """Admin routes for agent account administration."""
 
+import logging
 import sqlite3
 from typing import Callable, Optional
 
@@ -9,6 +10,8 @@ from pydantic import BaseModel, Field
 from db.connection import DatabaseConnectionManager
 from routers.admin_common import RoleUpdate, _audit, _require_admin
 from services.admin_csv import build_agent_csv
+
+logger = logging.getLogger(__name__)
 
 
 class AgentUpdate(BaseModel):
@@ -23,12 +26,53 @@ class AgentUpdate(BaseModel):
     actif: bool = True
 
 
+class AgentDeletePayload(BaseModel):
+    motif: str = Field(min_length=3, max_length=300)
+
+
+def _table_has_agent_ref(
+    conn: sqlite3.Connection,
+    table: str,
+    candidate_columns: tuple[str, ...],
+    id_agent: int,
+) -> bool:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (table,),
+    ).fetchone()
+    if exists is None:
+        return False
+
+    cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    present = [c for c in candidate_columns if c in cols]
+    if not present:
+        return False
+
+    clause = " OR ".join(f"{col} = ?" for col in present)
+    params = tuple(id_agent for _ in present)
+    return (
+        conn.execute(f"SELECT 1 FROM {table} WHERE {clause} LIMIT 1", params).fetchone()
+        is not None
+    )
+
+
+def _has_historical_references(conn: sqlite3.Connection, id_agent: int) -> bool:
+    checks = (
+        ("positions_administratives", ("id_agent",)),
+        ("validations_suivi", ("id_valideur", "id_agent")),
+        ("suppleances", ("id_titulaire", "id_suppleant")),
+    )
+    return any(_table_has_agent_ref(conn, tbl, cols, id_agent) for tbl, cols in checks)
+
+
 def build_admin_agents_router(*, get_db_manager: Callable, get_current_agent: Callable) -> APIRouter:
     router = APIRouter()
 
     @router.get("/api/admin/agents/export-csv")
-    def export_agents_csv(agent: dict = Depends(get_current_agent),
-                          db: DatabaseConnectionManager = Depends(get_db_manager)):
+    def export_agents_csv(
+        agent: dict = Depends(get_current_agent),
+        db: DatabaseConnectionManager = Depends(get_db_manager),
+    ):
         with db.connect() as conn:
             _require_admin(conn, agent)
             return Response(
@@ -127,7 +171,10 @@ def build_admin_agents_router(*, get_db_manager: Callable, get_current_agent: Ca
                     ),
                 )
             except sqlite3.IntegrityError as exc:
-                raise HTTPException(status_code=409, detail=f"Conflit de données (matricule déjà utilisé) : {exc}") from exc
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Conflit de données (matricule déjà utilisé) : {exc}",
+                ) from exc
 
             new_values = {
                 "id_agent": id_agent,
@@ -154,24 +201,129 @@ def build_admin_agents_router(*, get_db_manager: Callable, get_current_agent: Ca
             )
             return {"updated": True, **new_values}
 
+    @router.delete("/api/admin/agents/{id_agent}")
+    def delete_agent(
+        id_agent: int,
+        payload: AgentDeletePayload,
+        agent: dict = Depends(get_current_agent),
+        db: DatabaseConnectionManager = Depends(get_db_manager),
+    ):
+        motif = payload.motif.strip()
+        if len(motif) < 3:
+            raise HTTPException(status_code=400, detail="Le motif de suppression est obligatoire.")
+
+        with db.connect(immediate=True) as conn:
+            actor = _require_admin(conn, agent)
+            conn.row_factory = sqlite3.Row
+
+            target = conn.execute(
+                """
+                SELECT id_agent, matricule, login_windows, nom, prenom, email,
+                       id_grade, id_role, id_service, id_responsable_n1, COALESCE(actif, 1) AS actif
+                FROM agents
+                WHERE id_agent = ?
+                """,
+                (id_agent,),
+            ).fetchone()
+            if target is None:
+                raise HTTPException(status_code=404, detail="Agent introuvable.")
+
+            actor_id = actor.get("id_agent") if isinstance(actor, dict) else actor
+            if actor_id is not None and int(actor_id) == int(id_agent):
+                raise HTTPException(status_code=400, detail="Vous ne pouvez pas supprimer votre propre compte.")
+            old = dict(target)
+
+            try:
+                conn.execute(
+                    "UPDATE agents SET id_responsable_n1 = NULL WHERE id_responsable_n1 = ?",
+                    (id_agent,),
+                )
+
+                if _has_historical_references(conn, id_agent):
+                    conn.execute(
+                        "UPDATE agents SET actif = 0 WHERE id_agent = ?",
+                        (id_agent,),
+                    )
+                    mode = "archived"
+                    new_values = {**old, "actif": 0, "motif_suppression": motif}
+                else:
+                    try:
+                        conn.execute(
+                            "DELETE FROM agents WHERE id_agent = ?",
+                            (id_agent,),
+                        )
+                        mode = "deleted"
+                        new_values = {"id_agent": id_agent, "deleted": True, "motif_suppression": motif}
+                    except sqlite3.IntegrityError:
+                        # Repli en archivage si une autre FK bloque la suppression physique
+                        conn.execute(
+                            "UPDATE agents SET actif = 0 WHERE id_agent = ?",
+                            (id_agent,),
+                        )
+                        mode = "archived"
+                        new_values = {**old, "actif": 0, "motif_suppression": motif}
+
+                label = (
+                    f"{old.get('nom') or ''} {old.get('prenom') or ''}".strip()
+                    or old.get("login_windows")
+                    or f"#{id_agent}"
+                )
+                _audit(
+                    conn,
+                    actor,
+                    "SUPPRESSION_AGENT",
+                    "agents",
+                    id_agent,
+                    old,
+                    new_values,
+                    f"Suppression de l'agent {label} — Motif : {motif}",
+                )
+            except sqlite3.Error as exc:
+                logger.exception("Erreur SQLite lors de la suppression de l'agent %s", id_agent)
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Erreur base de données lors de la suppression : {exc}",
+                ) from exc
+
+            return {
+                "deleted": True,
+                "mode": mode,
+                "id_agent": id_agent,
+                "motif": motif,
+            }
+
     @router.patch("/api/admin/agents/{id_agent}/role")
-    def update_agent_role(id_agent: int, payload: RoleUpdate,
-                          agent: dict = Depends(get_current_agent),
-                          db: DatabaseConnectionManager = Depends(get_db_manager)):
+    def update_agent_role(
+        id_agent: int,
+        payload: RoleUpdate,
+        agent: dict = Depends(get_current_agent),
+        db: DatabaseConnectionManager = Depends(get_db_manager),
+    ):
         with db.connect(immediate=True) as conn:
             actor = _require_admin(conn, agent)
             conn.row_factory = sqlite3.Row
             target = conn.execute(
                 "SELECT id_agent, id_role, login_windows FROM agents WHERE id_agent=? AND COALESCE(actif,1)=1",
-                (id_agent,)).fetchone()
-            role = conn.execute("SELECT id_role, code_role FROM roles WHERE UPPER(code_role)=UPPER(?)", (payload.code_role.strip(),)).fetchone()
+                (id_agent,),
+            ).fetchone()
+            role = conn.execute(
+                "SELECT id_role, code_role FROM roles WHERE UPPER(code_role)=UPPER(?)",
+                (payload.code_role.strip(),),
+            ).fetchone()
             if target is None or role is None:
                 raise HTTPException(status_code=404, detail="Agent actif ou rôle introuvable.")
             old = dict(target)
             conn.execute("UPDATE agents SET id_role=? WHERE id_agent=?", (role["id_role"], id_agent))
-            _audit(conn, actor, "MODIFICATION_ROLE_AGENT", "agents", id_agent, old,
-                   {"id_agent": id_agent, "id_role": role["id_role"], "code_role": role["code_role"]},
-                   "Modification du rôle d'un agent.")
+            _audit(
+                conn,
+                actor,
+                "MODIFICATION_ROLE_AGENT",
+                "agents",
+                id_agent,
+                old,
+                {"id_agent": id_agent, "id_role": role["id_role"], "code_role": role["code_role"]},
+                "Modification du rôle d'un agent.",
+            )
             return {"updated": True, "id_agent": id_agent, "code_role": role["code_role"]}
 
     return router

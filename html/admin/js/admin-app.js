@@ -1,14 +1,13 @@
 import { adminApiUrl, adminFetch } from "./admin-api.js";
-import { setupAdminTabsAndPreferences } from "./admin-preferences.js";
-import { setupAdminUsers } from "./admin-users.js";
+import { setupAdminTabsAndPreferences } from "./admin-preferences.js?v=4";
+import { setupAdminUsers } from "./admin-users.js?v=3";
 import { setupAdminPositions } from "./admin-positions.js";
 import { setupAdminAudit } from "./admin-audit.js";
-import { setupAdminPlaces } from "./admin-places.js";
+import { setupAdminPlaces } from "./admin-places.js?v=2";
 import { setupAdminData } from "./admin-data.js";
 import { setupAdminCsvImport } from "./admin-csv-import.js?v=2";
-import { setupAdminSpa } from "./admin-spa.js?v=2";
 import { setupAdminRationnaireExchange } from "./admin-rationnaire.js?v=2";
-import { setupAdminNotifications } from "./admin-notifications.js?v=2";
+import { setupAdminNotifications } from "./admin-notifications.js?v=4";
 
 function escapeHtml(val) {
   return String(val ?? "")
@@ -30,8 +29,10 @@ function updateManagerSwitchButton(sessionPayload) {
     Boolean(user.acces_admin) ||
     Boolean(user.peut_valider);
 
-  btn.classList.toggle("hidden", !canAccessManager);
-  btn.classList.toggle("inline-flex", canAccessManager);
+  if (!canAccessManager) {
+    btn.classList.add("hidden");
+    btn.classList.remove("inline-flex");
+  }
 }
 
 const adminState = {
@@ -77,7 +78,7 @@ function getAgentSectionCode(agent) {
   return "";
 }
 
-let loadAdminData;
+let loadAdminData = async () => {};
 const reloadAdminData = (...args) => loadAdminData(...args);
 
 const adminUsers = setupAdminUsers({
@@ -143,11 +144,6 @@ const adminData = setupAdminData({
 loadAdminData = adminData.loadAdminData;
 
 const adminCsvImport = setupAdminCsvImport({
-  adminApiUrl,
-  adminFetch,
-  loadAdminData: reloadAdminData,
-});
-const adminSpa = setupAdminSpa({
   adminApiUrl,
   adminFetch,
   loadAdminData: reloadAdminData,
@@ -312,7 +308,12 @@ function bindAddPositionTypeModal() {
   });
 }
 
+let isInitialized = false;
+
 async function initAdminPage() {
+  if (isInitialized) return;
+  isInitialized = true;
+
   const statusBadge = document.getElementById("admin-status-badge");
   const sessionLoginEl = document.getElementById("admin-session-login");
   const sessionRoleEl = document.getElementById("admin-session-role");
@@ -357,7 +358,6 @@ async function initAdminPage() {
 
   adminCsvImport.bindImportAgentsCsv();
   adminCsvImport.bindExportAgentsCsv();
-  adminSpa.bind();
   adminRationnaireExchange.bind();
   adminNotifications.bind();
   adminUsers.bindAgentModal();
@@ -366,4 +366,8 @@ async function initAdminPage() {
   await loadAdminData();
 }
 
-document.addEventListener("DOMContentLoaded", initAdminPage);
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initAdminPage, { once: true });
+} else {
+  initAdminPage();
+}

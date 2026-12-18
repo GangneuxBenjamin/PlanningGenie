@@ -5,33 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PlanningGénie — Espace Manager</title>
   <link rel="stylesheet" href="/html/assets/css/planninggenie.css" />
-  <style>
-    :root {
-      --pg-marianne-bg: #f4f6f9;
-      --pg-marianne-surface: #ffffff;
-      --pg-marianne-blue: #1e3a6e;
-      --pg-marianne-blue-hover: #152a52;
-      --pg-marianne-accent: #2563eb;
-      --pg-marianne-text: #1e293b;
-      --pg-marianne-muted: #64748b;
-      --pg-marianne-border: #cbd5e1;
-    }
-  </style>
+  <link rel="stylesheet" href="/html/assets/css/pg-shell.css?v=1" />
+  <style>#mgr-sidebar-slot{display:contents}</style>
 </head>
-<body class="bg-marianne-bg text-marianne-text min-h-screen flex flex-col">
-  <div id="mgr-header-slot"></div>
+<body class="pg-body" data-pg-page="manager">
+  <div id="pg-header-slot"></div>
+  <script src="/html/assets/js/pg-shell.js?v=1"></script>
 
-  <a
-    id="btn-switch-admin"
-    href="/admin"
-    class="hidden items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 transition"
-  >
-    Espace Admin
-  </a>
 
-  <div class="max-w-7xl w-full mx-auto flex-1 flex flex-col lg:flex-row items-start gap-4 p-4">
-    <div id="mgr-sidebar-slot" class="w-full lg:w-56 xl:w-60 shrink-0"></div>
-    <div class="flex-1 min-w-0 w-full grid grid-cols-1 xl:grid-cols-12 gap-5">
+  <div class="pg-layout">
+    <div id="mgr-sidebar-slot"></div>
+    <div class="pg-content grid grid-cols-1 xl:grid-cols-12 gap-5">
       <main id="mgr-main-col" class="xl:col-span-8 space-y-5 min-w-0">
         <p id="manager-feedback" role="status" aria-live="polite" class="hidden rounded border px-3 py-2 text-sm"></p>
         <div id="mgr-center-tiles" class="space-y-5">
@@ -47,6 +31,6 @@
     </div>
   </div>
   <div id="mgr-modals-slot"></div>
-  <script type="module" src="/html/manager/js/manager-app.js?v=8"></script>
+  <script type="module" src="/html/manager/js/manager-app.js?v=9"></script>
 </body>
 </html>

@@ -8,6 +8,15 @@ from db.connection import DatabaseConnectionManager
 from services.secretariat_dashboard import build_secretariat_dashboard
 
 
+def _has_secretariat_access(agent: dict) -> bool:
+    role = str((agent or {}).get("code_role") or "").strip().upper()
+    return (
+        role in {"SECRETARIAT", "ADMIN"}
+        or bool((agent or {}).get("vue_globale"))
+        or bool((agent or {}).get("acces_admin"))
+    )
+
+
 def build_secretariat_dashboard_router(
     *, get_db_manager: Callable, get_current_agent: Callable
 ) -> APIRouter:
@@ -21,12 +30,7 @@ def build_secretariat_dashboard_router(
         agent: dict = Depends(get_current_agent),
         db_manager: DatabaseConnectionManager = Depends(get_db_manager),
     ):
-        role = str(agent.get("code_role") or "").strip().upper()
-        if (
-            role not in {"SECRETARIAT", "ADMIN"}
-            and not bool(agent.get("vue_globale"))
-            and not bool(agent.get("acces_admin"))
-        ):
+        if not _has_secretariat_access(agent):
             raise HTTPException(
                 status_code=403,
                 detail="Accès réservé au secrétariat, à la vision globale ou à l'administration.",

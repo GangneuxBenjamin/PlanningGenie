@@ -27,7 +27,7 @@ export function setupAdminPlaces({ escapeHtml, adminApiUrl, adminFetch, setCityF
         />
         <button
           type="submit"
-          class="px-3.5 py-1.5 rounded bg-marianne-blue hover:bg-blue-900 text-white text-xs font-semibold cursor-pointer"
+          class="pg-btn pg-btn--primary"
         >
           + Ajouter la ville
         </button>
@@ -76,20 +76,20 @@ export function setupAdminPlaces({ escapeHtml, adminApiUrl, adminFetch, setCityF
                 <td class="py-2 text-right whitespace-nowrap space-x-1.5">
                   <button
                     type="button"
-                    class="btn-save-lieu px-2.5 py-1 rounded bg-marianne-blue hover:bg-blue-900 text-white font-medium cursor-pointer"
+                    class="pg-btn pg-btn--primary pg-btn--sm btn-save-lieu"
                   >
                     Enregistrer
                   </button>
                   <button
                     type="button"
                     data-next-actif="${isActif ? "0" : "1"}"
-                    class="btn-toggle-lieu px-2.5 py-1 rounded border border-marianne-border hover:bg-slate-100 text-slate-700 font-medium cursor-pointer"
+                    class="pg-btn pg-btn--secondary pg-btn--sm btn-toggle-lieu"
                   >
                     ${isActif ? "Désactiver" : "Activer"}
                   </button>
                   <button
                     type="button"
-                    class="btn-delete-lieu px-2.5 py-1 rounded border border-rose-200 hover:bg-rose-50 text-rose-700 font-medium cursor-pointer"
+                    class="pg-btn pg-btn--danger-outline pg-btn--sm btn-delete-lieu"
                   >
                     Supprimer
                   </button>

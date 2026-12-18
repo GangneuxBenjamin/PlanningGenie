@@ -49,8 +49,9 @@ def _scope_label(conn: sqlite3.Connection, agent_ids: list[int]) -> str:
             if val and val not in labels:
                 labels.append(val)
     labels.sort()
-    return labels[0] if len(labels) == 1 else ("MULTI" if labels else "SANS-SECTION")
-
+    if not labels:
+        return "SANS-SECTION"
+    return "-".join(labels)
 
 def _export_response(conn: sqlite3.Connection, agent_ids: list[int], fmt: str) -> Response:
     scope = _scope_label(conn, agent_ids)
