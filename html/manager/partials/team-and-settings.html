@@ -11,6 +11,27 @@
     </select>
   </div>
   <div id="manager-team-list" class="divide-y divide-slate-200 text-xs"></div>
+
+    <section id="section-spa-export" data-tile-id="spa_export_tool" class="bg-white border border-marianne-border rounded p-4 space-y-3">
+      <h4 class="text-sm font-bold text-slate-800">Export SPA de l'équipe</h4>
+  
+      <p class="text-xs text-slate-600">Exporter les agents actifs de votre équipe et leurs positions en cours ou à venir.</p>
+      <div class="space-y-1 text-xs">
+        <label for="manager-spa-section-select" class="block font-medium text-slate-700">Section à exporter</label>
+        <select
+          id="manager-spa-section-select"
+          aria-label="Section pour l'export SPA"
+          class="w-full rounded border border-marianne-border bg-white px-2.5 py-1.5 text-xs text-slate-700"
+        >
+          <option value="">Toutes mes sections</option>
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btn-manager-spa-csv" type="button" class="pg-btn pg-btn--secondary pg-btn--sm">Télécharger CSV</button>
+        <button id="btn-manager-spa-xlsx" type="button" class="pg-btn pg-btn--primary pg-btn--sm">Télécharger XLSX</button>
+      </div>
+      <p id="manager-spa-feedback" role="status" class="text-[11px] min-h-[1rem]"></p>
+    </section>
 </section>
 
 <!-- Vue Paramètres Manager : Choix des tuiles, emplacement et ordre -->
