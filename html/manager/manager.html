@@ -6,7 +6,53 @@
   <title>PlanningGénie — Espace Manager</title>
   <link rel="stylesheet" href="/html/assets/css/planninggenie.css" />
   <link rel="stylesheet" href="/html/assets/css/pg-shell.css?v=1" />
-  <style>#mgr-sidebar-slot{display:contents}</style>
+  <style>
+    #mgr-sidebar-slot { display: contents; }
+
+    /* Les libellés de navigation Manager doivent rester intégralement visibles. */
+    .pg-layout > .pg-sidebar {
+      box-sizing: border-box;
+      flex: 0 0 17rem;
+      width: 17rem;
+      min-width: 17rem;
+    }
+
+    .pg-sidebar .pg-nav {
+      width: 100%;
+      min-width: 0;
+    }
+
+    .pg-sidebar .pg-nav-btn {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      min-width: 0;
+      height: auto;
+      min-height: 2.75rem;
+      padding: 0.7rem 0.85rem;
+      overflow: visible;
+      white-space: normal;
+      text-overflow: clip;
+      overflow-wrap: anywhere;
+      word-break: normal;
+      line-height: 1.35;
+      text-align: left;
+    }
+
+    @media (max-width: 767px) {
+      .pg-layout > .pg-sidebar {
+        flex: 0 0 100%;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .pg-sidebar .pg-nav {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+        gap: 0.5rem;
+      }
+    }
+  </style>
 </head>
 <body class="pg-body" data-pg-page="manager">
   <div id="pg-header-slot"></div>
